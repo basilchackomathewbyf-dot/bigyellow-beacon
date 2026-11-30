@@ -6,6 +6,7 @@ Logs to both Console (stdout) and Rotating Log File (logs/shore_app.log).
 """
 
 import os
+import json
 import sys
 import time
 import logging
@@ -62,6 +63,48 @@ def setup_logging():
 setup_logging()
 
 
+_SECRET_KEYS = ("password", "pin", "token", "secret", "authorization", "api_key")
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        return {k: ("[REDACTED]" if any(s in k.lower() for s in _SECRET_KEYS) else _redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
+def _who(request: Request) -> str:
+    """Shore staff user (email, role) from the Bearer token; ship sync calls are marked as such."""
+    from security import decode_shore_token  # imported here to avoid an import cycle via db
+
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        payload = decode_shore_token(auth[7:].strip())
+        if payload:
+            return f"{payload.get('email') or payload.get('sub')}/{payload.get('role')}"
+        return "invalid-token"
+    if request.headers.get("x-vessel-id"):
+        return f"vessel:{request.headers.get('x-vessel-id')}"
+    return "anonymous"
+
+
+async def _input(request: Request) -> str:
+    """Redacted JSON request body (max 2000 chars); other bodies are summarised by type and size."""
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return ""
+    ctype = request.headers.get("content-type", "")
+    length = int(request.headers.get("content-length") or 0)
+    if "json" in ctype and 0 < length <= 64 * 1024:
+        body = await request.body()  # Starlette caches it, so the route still receives it
+        try:
+            text = json.dumps(_redact(json.loads(body)), ensure_ascii=False)
+        except ValueError:
+            text = body.decode("utf-8", "replace")
+        return f" input={text[:2000]}"
+    return f" input=[{ctype or 'no content-type'}, {length} bytes]" if length else ""
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """
     Middleware logging HTTP method, path, response status, duration in ms,
@@ -84,6 +127,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         query = str(request.url.query)
         url_display = f"{path}?{query}" if query else path
+        who = _who(request)
+        user_agent = request.headers.get("user-agent", "-")
+        body_display = await _input(request)
 
         # Debug log on incoming request
         logger.debug(f"--> [{client_ip}] {method} {url_display}")
@@ -93,7 +139,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             duration_ms = (time.perf_counter() - start_time) * 1000.0
             status_code = response.status_code
 
-            log_msg = f"[{client_ip}] {method} {url_display} -> {status_code} ({duration_ms:.2f}ms)"
+            response_bytes = response.headers.get("content-length", "?")
+            log_msg = (
+                f"[{client_ip}] [{who}] {method} {url_display} -> {status_code} "
+                f"({duration_ms:.2f}ms, {response_bytes} bytes) ua={user_agent!r}{body_display}"
+            )
 
             if status_code >= 500:
                 logger.error(log_msg)
@@ -109,7 +159,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         except Exception as exc:
             duration_ms = (time.perf_counter() - start_time) * 1000.0
             logger.error(
-                f"[{client_ip}] {method} {url_display} -> 500 Internal Error ({duration_ms:.2f}ms): {exc}",
+                f"[{client_ip}] [{who}] {method} {url_display} -> 500 Internal Error ({duration_ms:.2f}ms): {exc}{body_display}",
                 exc_info=True,
             )
             raise exc

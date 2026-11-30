@@ -287,7 +287,13 @@ async def transcribe_checkin_turn(
     ASR for chat voice turn. Returns { text } for FE to POST to /turn.
     Prefer English transcript when possible. Never persists audio.
     """
-    fallback = "A bit tired, the night watches are long."
+    unclear = HTTPException(
+        status_code=422,
+        detail={
+            "error": "Sorry, we couldn't make out your voice message. Please try again or type it.",
+            "code": "transcription_failed",
+        },
+    )
     audio_file = audio
     if not audio_file:
         try:
@@ -299,15 +305,17 @@ async def transcribe_checkin_turn(
             pass
 
     if not audio_file:
-        return {"text": fallback}
+        raise unclear
 
     audio_bytes = await audio_file.read()
     if not audio_bytes:
-        return {"text": fallback}
+        raise unclear
 
     filename = getattr(audio_file, "filename", None) or f"checkin_{checkin_id}.webm"
     transcript = await ai_gateway.transcribe_audio(audio_bytes, filename=filename)
-    return {"text": transcript or fallback}
+    if not transcript:
+        raise unclear
+    return {"text": transcript}
 
 
 @router.post("/{checkin_id}/welfare-request", status_code=status.HTTP_200_OK)

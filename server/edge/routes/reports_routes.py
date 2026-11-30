@@ -8,6 +8,8 @@ Edge Reports / Near-Miss Routes
 """
 
 import os
+from contextvars import ContextVar
+from urllib.parse import urlparse
 import re
 import io
 import wave
@@ -44,9 +46,22 @@ def get_utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# Public base URL of the current request (scheme + host + proxy prefix), set per request
+# by main.py. Media URLs are built from it so a phone or tablet gets a URL it can reach,
+# instead of the http://localhost:<port> baked in at upload time.
+REQUEST_BASE_URL: ContextVar[Optional[str]] = ContextVar("REQUEST_BASE_URL", default=None)
+
+
 def to_public_url(path_or_url: Optional[str]) -> Optional[str]:
     if not path_or_url:
         return None
+    # Our own uploads: keep only the /uploads/... path and rebase it on this request,
+    # which also repairs URLs already stored with a localhost host.
+    path = urlparse(path_or_url).path if "://" in path_or_url else path_or_url
+    for marker in ("/uploads/", "/media/"):
+        if marker in path:
+            path = path[path.index(marker):]
+            return f"{REQUEST_BASE_URL.get() or PUBLIC_BASE_URL}{path}"
     if (
         path_or_url.startswith("http://")
         or path_or_url.startswith("https://")
@@ -413,6 +428,14 @@ async def structure_draft(
                 audio_bytes,
                 filename=audio_info.get("filename", "voice.webm")
             )
+            if not transcribed.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error": "Sorry, we couldn't make out your voice note. Please record it again or type what happened.",
+                        "code": "transcription_failed",
+                    },
+                )
             text = transcribed
             draft["text"] = transcribed
             draft["transcript_original"] = transcribed

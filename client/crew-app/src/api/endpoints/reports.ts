@@ -9,7 +9,7 @@ import { id, latency, nowIso } from "../mock/util";
 export async function createDraft(input: DraftInput): Promise<{ draft_id: string }> {
   if (!USE_MOCK) {
     const fd = new FormData();
-    if (input.audio) fd.append("audio", input.audio, "voice.webm");
+    if (input.audio) fd.append("audio", input.audio, input.audio.type.includes("mp4") ? "voice.m4a" : input.audio.type.includes("ogg") ? "voice.ogg" : "voice.webm");
     if (input.duration !== undefined && input.duration !== null) fd.append("duration", String(input.duration));
     input.photos?.forEach((p, i) => fd.append("photos[]", p, `photo-${i}.jpg`));
     if (input.text) fd.append("text", input.text);

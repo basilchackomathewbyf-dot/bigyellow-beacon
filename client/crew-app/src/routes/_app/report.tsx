@@ -37,6 +37,14 @@ function BeaconSays({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
+// Chrome's MediaRecorder writes webm with no duration, so the player shows 0:00 and
+// cannot seek. Seeking far past the end makes the browser measure the real length.
+const fixWebmDuration = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+  const a = e.currentTarget;
+  if (a.duration !== Infinity) return;
+  a.addEventListener("durationchange", () => { a.currentTime = 0; }, { once: true });
+  a.currentTime = 1e101;
+};
 const bubble = "rounded-3xl rounded-tl-md bg-card px-4 py-3 text-[15px] shadow-soft";
 
 function Report() {
@@ -126,8 +134,27 @@ function Report() {
   };
   const set = <K extends keyof ReportFields>(k: K, v: ReportFields[K]) => setFields((f) => ({ ...f!, [k]: v }));
 
-  const holdDown = (e: React.PointerEvent) => { e.preventDefault(); (e.target as HTMLElement).setPointerCapture?.(e.pointerId); if (!mic.recording) void mic.start(); };
-  const holdUp = () => mic.recording && mic.stop();
+  // One press is either a tap (toggle) or a hold (record while pressed), never both.
+  // The click that follows pointerup is swallowed; it used to restart the recorder.
+  const press = useRef<{ at: number; startedHere: boolean } | null>(null);
+  const swallowClick = useRef(false);
+  const holdDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    swallowClick.current = false;
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const startedHere = !mic.recording && !audio;
+    press.current = { at: performance.now(), startedHere };
+    if (startedHere) void mic.start();
+  };
+  const holdUp = () => {
+    const p = press.current;
+    press.current = null;
+    if (!p) return;
+    swallowClick.current = true;
+    // Started by this press and held: release stops. A short tap keeps recording.
+    // Pressed while already recording: this is the tap that stops it.
+    if (p.startedHere ? performance.now() - p.at > 400 : mic.recording) mic.stop();
+  };
 
   const composerOn = phase === "compose" || !!question;
 
@@ -157,7 +184,7 @@ function Report() {
         {phase !== "compose" && (
           <div className="flex justify-end rise">
             <div className="max-w-[85%] space-y-2 rounded-3xl rounded-tr-md bg-ocean p-3 text-primary-foreground shadow-lift">
-              {audioUrl && <audio src={audioUrl} controls className="h-10 w-64 max-w-full" />}
+              {audioUrl && <audio src={audioUrl} controls onLoadedMetadata={fixWebmDuration} className="h-10 w-64 max-w-full" />}
               {photoUrls.length > 0 && <div className="flex gap-1.5">{photoUrls.map((u, i) => <img key={u} src={u} alt={`Photo ${i + 1}`} className="size-20 rounded-2xl object-cover" />)}</div>}
               {sentText && <p className="px-1 text-[15px]">{sentText}</p>}
             </div>
@@ -274,7 +301,7 @@ function Report() {
             <div className="mb-2 flex flex-wrap items-center gap-2 rounded-3xl bg-card/90 p-2 shadow-soft backdrop-blur">
               {audioUrl && (
                 <div className="flex items-center gap-1 rounded-full bg-coral-soft py-1 pl-1 pr-2">
-                  <audio src={audioUrl} controls className="h-8 w-48" />
+                  <audio src={audioUrl} controls onLoadedMetadata={fixWebmDuration} className="h-8 w-48" />
                   <span className="text-xs tabular-nums">{fmt(mic.elapsed)}</span>
                   <button aria-label="Delete recording" onClick={() => { mic.discard(); setAudio(null); }} className="grid size-7 place-items-center rounded-full hover:bg-card"><Trash2 className="size-3.5" /></button>
                 </div>
@@ -310,6 +337,7 @@ function Report() {
                 onPointerUp={holdUp}
                 onPointerCancel={holdUp}
                 onClick={() => {
+                  if (swallowClick.current) { swallowClick.current = false; return; }
                   if (!mic.recording && !audio) void mic.start();
                   else if (mic.recording) mic.stop();
                 }}

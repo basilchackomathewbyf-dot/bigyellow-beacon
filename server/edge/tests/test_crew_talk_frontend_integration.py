@@ -59,7 +59,13 @@ def test_crew_talk_auth_flow():
     assert master_data["user"]["name"] == "Capt. Kundan"
 
 
-def test_crew_talk_checkins_flow():
+def test_crew_talk_checkins_flow(monkeypatch):
+    # The upload below is fake bytes Whisper cannot decode; stand in for it.
+    from services.ai_gateway import ai_gateway
+
+    async def _fake_transcribe(*_a, **_k):
+        return "Okay overall, a little tired after night watches."
+    monkeypatch.setattr(ai_gateway, "transcribe_audio", _fake_transcribe)
     # Login as crew
     login_res = client.post("/auth/login", json={"username": "crew", "password": "1234"})
     token = login_res.json()["token"]
@@ -395,8 +401,14 @@ def test_master_creates_crew_and_crew_logins():
     assert del_res.status_code == 200
 
 
-def test_crew_talk_reports_audio_and_photos():
+def test_crew_talk_reports_audio_and_photos(monkeypatch):
     """Verify that photo and audio uploads are persisted to disk and served via static URL."""
+    # The upload below is fake bytes Whisper cannot decode; stand in for it.
+    from services.ai_gateway import ai_gateway
+
+    async def _fake_transcribe(*_a, **_k):
+        return "Slipped on hydraulic oil near deck crane 2, no injury."
+    monkeypatch.setattr(ai_gateway, "transcribe_audio", _fake_transcribe)
     # 1. Login as crew
     login_res = client.post("/auth/login", json={"username": "crew", "password": "1234"})
     assert login_res.status_code == 200

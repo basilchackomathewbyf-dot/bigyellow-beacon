@@ -108,7 +108,7 @@ export async function deleteHistory(): Promise<void> {
 export async function transcribeTurn(cid: string, audio: Blob): Promise<{ text: string }> {
   if (!USE_MOCK) {
     const fd = new FormData();
-    fd.append("audio", audio, "turn.webm");
+    fd.append("audio", audio, audio.type.includes("mp4") ? "turn.m4a" : audio.type.includes("ogg") ? "turn.ogg" : "turn.webm");
     return api("POST", `/checkins/${cid}/voice`, fd);
   }
   const samples = ["A bit tired, the night watches are long.", "Okay overall, missing home a little.", "Work has been heavy since the last port."];

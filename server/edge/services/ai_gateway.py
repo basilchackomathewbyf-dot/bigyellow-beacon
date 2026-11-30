@@ -12,6 +12,8 @@ Edge AI Gateway (local Ollama on the shipboard VM / mini-PC GPU):
 
 import re
 import math
+import os
+import tempfile
 import json
 import base64
 import logging
@@ -55,9 +57,6 @@ DISTRESS_PATTERNS = [
 ]
 
 DEFAULT_CLARIFYING_QUESTION = "Was the area cordoned off or tagged out immediately after discovery?"
-FALLBACK_TRANSCRIPT = (
-    "Oil mist observed near auxiliary generator 2 turbocharger return flange during 0400 rounds."
-)
 
 
 class SafetyRailTriggeredException(Exception):
@@ -114,22 +113,27 @@ class AIGateway:
             return WhisperModel("small", device="cpu", compute_type="int8")
 
     async def transcribe_audio(self, audio_bytes: bytes, filename: str = "audio.wav") -> str:
+        """Returns the transcript, or "" when nothing could be transcribed. Never a stand-in sentence."""
         try:
             if self.whisper_model is None:
                 self.whisper_model = self._load_whisper()
 
-            temp_path = Path(f"/tmp/{filename}")
+            # Unique temp file per call: a fixed /tmp/{filename} let two crew uploading
+            # "turn.webm" at once overwrite or delete each other's audio.
+            fd, tmp_name = tempfile.mkstemp(suffix=Path(filename).suffix or ".webm")
+            os.close(fd)
+            temp_path = Path(tmp_name)
             temp_path.write_bytes(audio_bytes)
             try:
                 segments, info = self.whisper_model.transcribe(str(temp_path), beam_size=5)
                 transcript = " ".join([seg.text for seg in segments]).strip()
-                return transcript or "Voice memo recorded with normal background maritime ambient."
+                return transcript
             finally:
                 if temp_path.exists():
                     temp_path.unlink()
         except Exception as e:
             logger.error("Whisper transcription failed: %s", e)
-            return FALLBACK_TRANSCRIPT
+            return ""
 
     # ------------------------------------------------------------------
     # Vision: describe hazard photos with gemma3:4b

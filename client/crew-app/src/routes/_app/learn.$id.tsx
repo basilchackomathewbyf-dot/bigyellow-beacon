@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, CheckCircle2, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
+import { mediaUrl } from "@/api/config";
 import { useLearningAck, useLearnings } from "@/hooks/queries";
 import { ListSkeleton } from "@/components/beacon/bits";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ function Lesson() {
       <Link to="/learn" className="tap -ml-2 inline-flex items-center gap-1 px-2 text-sm text-muted-foreground"><ArrowLeft className="size-4" />Learn</Link>
       <div className="overflow-hidden rounded-3xl bg-muted">
         {isVideo ? (
-          <video src={l.media?.url} autoPlay muted loop playsInline className="aspect-video w-full object-cover" />
+          <video src={mediaUrl(l.media?.url)} autoPlay muted loop playsInline className="aspect-video w-full object-cover" />
         ) : (
           <img
             src={imgSrc}

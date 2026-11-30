@@ -8,15 +8,15 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config import PORT, HOST, DEBUG, VESSEL_ID, ROOT_PATH
 from db import init_edge_db
 from middleware.idempotency import IdempotencyMiddleware
+from request_logging import RequestLoggingMiddleware
 from routes.auth_routes import router as auth_router
-from routes.reports_routes import router as reports_router
+from routes.reports_routes import router as reports_router, REQUEST_BASE_URL
 from routes.master_routes import router as master_router
 from routes.ticket_messages_routes import router as ticket_messages_router
 from routes.inbox_routes import router as inbox_router
@@ -85,11 +85,47 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount Static Files for Uploads and Media
+# Uploaded photos and voice notes. Served by plain routes rather than StaticFiles mounts:
+# behind the proxy (prefix stripped, root_path=/api/edge) the mounts returned 404 while
+# routes kept working. FileResponse answers Range requests, so audio can seek.
 UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
-app.mount("/media", StaticFiles(directory=str(UPLOADS_DIR)), name="media")
+
+
+async def serve_upload(name: str):
+    path = UPLOADS_DIR / Path(name).name  # basename only: no path traversal
+    if not path.is_file():
+        raise StarletteHTTPException(status_code=404, detail="Not Found")
+    return FileResponse(path, headers={"Access-Control-Allow-Origin": "*"})
+
+
+for _prefix in ("/uploads", "/media", "/api/v1/uploads"):
+    app.add_api_route(f"{_prefix}/{{name}}", serve_upload, methods=["GET", "HEAD"], include_in_schema=False)
+
+
+class RequestBaseUrlMiddleware:
+    """Records the public base URL of each request for routes.reports_routes.to_public_url."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
+            proto = headers.get("x-forwarded-proto", scope.get("scheme", "http")).split(",")[0].strip()
+            host = headers.get("x-forwarded-host") or headers.get("host")
+            if host:
+                token = REQUEST_BASE_URL.set(f"{proto}://{host.split(',')[0].strip()}{scope.get('root_path', '')}")
+                try:
+                    return await self.app(scope, receive, send)
+                finally:
+                    REQUEST_BASE_URL.reset(token)
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(RequestBaseUrlMiddleware)
+# Added last so it is outermost: logs every request, including ones other middleware rejects.
+app.add_middleware(RequestLoggingMiddleware)
 
 # Mount Routes both at root and with /api/v1 prefix for direct Lovable SDK compatibility
 edge_routers = (

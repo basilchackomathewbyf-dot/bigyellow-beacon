@@ -143,7 +143,11 @@ function Chat() {
     setLog((l) => [...l, { from: "beacon", text: r.reply }]);
     if (r.done) setDone(true);
   };
-  const voice = async (b: Blob) => { if (cid) say((await tr.mutateAsync({ id: cid, audio: b })).text); };
+  const voice = async (b: Blob) => {
+    if (!cid) return;
+    try { say((await tr.mutateAsync({ id: cid, audio: b })).text); }
+    catch (ex) { toast.error(ex instanceof Error && ex.message ? ex.message : "Sorry, we couldn't make out your voice message. Please try again or type it."); }
+  };
 
   if (!mood) return <div className="surface space-y-4 p-5"><p className="text-sm text-muted-foreground">Pick how you feel to start.</p><MoodPicker value={null} onChange={begin} /></div>;
 

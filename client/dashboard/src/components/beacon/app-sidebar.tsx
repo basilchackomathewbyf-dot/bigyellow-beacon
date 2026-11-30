@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { Anchor, BookOpenCheck, Inbox, LayoutDashboard, Ship } from "lucide-react";
+import { BookOpenCheck, Inbox, LayoutDashboard, Ship } from "lucide-react";
+import logo from "@/assets/logo.png";
 import { useTranslation } from "react-i18next";
 import { useTickets } from "@/hooks/use-tickets";
 import { useAuth } from "@/lib/auth-store";
@@ -16,9 +17,7 @@ export function AppSidebar() {
   return (
     <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col bg-sidebar px-3 py-5 max-lg:w-16">
       <div className="mb-8 flex items-center gap-2.5 px-2">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl sea-gradient text-primary-foreground">
-          <Anchor className="size-5" aria-hidden />
-        </span>
+        <img src={logo} alt="" width={36} height={36} className="size-9 shrink-0 drop-shadow-sm" />
         <div className="max-lg:hidden">
           <div className="font-semibold tracking-tight text-sidebar-accent-foreground">{t("app.name")}</div>
           <div className="text-[11px] text-sidebar-foreground/70">{t("app.tagline")}</div>

@@ -1,4 +1,5 @@
 import type { Ticket } from "@/api/types";
+import { mediaUrl } from "@/api/config";
 import { HAZARDS, ISM, ONBOARD, timeAgo } from "@/lib/labels";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChevronDown } from "lucide-react";
@@ -23,9 +24,9 @@ export function TicketBody({ t }: { t: Ticket }) {
           <div key={k} className="rounded-xl bg-muted/60 p-3"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="mt-0.5 font-medium">{v}</dd></div>
         ))}
       </dl>
-      {t.audio_url && <audio src={t.audio_url} controls className="w-full" />}
+      {t.audio_url && <audio src={mediaUrl(t.audio_url)} controls preload="metadata" className="w-full" />}
       {t.photos.length > 0 && (
-        <div className="grid grid-cols-3 gap-2">{t.photos.map((p, i) => <img key={i} src={p} alt={`Report photo ${i + 1}`} className="aspect-square rounded-xl object-cover" />)}</div>
+        <div className="grid grid-cols-3 gap-2">{t.photos.map((p, i) => <img key={i} src={mediaUrl(p)} alt={`Report photo ${i + 1}`} className="aspect-square rounded-xl object-cover" />)}</div>
       )}
       <div>
         <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Timeline · {ONBOARD[t.onboard_status]}</h3>
@@ -35,7 +36,7 @@ export function TicketBody({ t }: { t: Ticket }) {
               <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full bg-primary" />
               <p>{e.text}</p>
               <p className="text-xs text-muted-foreground">{timeAgo(e.at)}</p>
-              {"photo" in e && e.photo && <img src={e.photo} alt="Fix photo" className="mt-2 h-24 rounded-lg object-cover" />}
+              {"photo" in e && e.photo && <img src={mediaUrl(e.photo)} alt="Fix photo" className="mt-2 h-24 rounded-lg object-cover" />}
             </li>
           ))}
         </ol>

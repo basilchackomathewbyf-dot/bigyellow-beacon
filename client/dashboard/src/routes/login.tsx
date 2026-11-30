@@ -2,7 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Anchor, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import logo from "@/assets/logo.png";
 import { toast } from "sonner";
 import { login } from "@/api/endpoints/auth";
 import { authStore } from "@/lib/auth-store";
@@ -56,9 +57,7 @@ function LoginPage() {
       <div className="flex items-center justify-center px-6 py-12">
         <form onSubmit={submit} className="w-full max-w-sm space-y-6 animate-fade-up">
           <div className="flex items-center gap-2.5">
-            <span className="grid size-10 place-items-center rounded-xl sea-gradient text-primary-foreground shadow-[var(--shadow-soft)]">
-              <Anchor className="size-5" aria-hidden />
-            </span>
+            <img src={logo} alt="" width={40} height={40} className="size-10 drop-shadow-sm" />
             <div>
               <div className="text-lg font-semibold tracking-tight">{t("app.name")}</div>
               <div className="text-xs text-muted-foreground">{t("app.tagline")}</div>
