@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import PORT, HOST, DEBUG, ROOT_PATH
+from config import PORT, HOST, DEBUG, ROOT_PATH, SHORE_AI_BACKEND, GEMINI_MODEL, OLLAMA_STRUCTURE_MODEL
 from db import init_shore_db
 from logging_config import logger, RequestLoggingMiddleware
 from routes.auth_routes import router as auth_router
@@ -81,10 +81,18 @@ def shore_docs_redirect():
     return RedirectResponse(url="/docs")
 
 
+def _ai_status():
+    if SHORE_AI_BACKEND == "ollama":
+        return {"placement": "edge", "label": "Edge server", "backend": "ollama", "model": OLLAMA_STRUCTURE_MODEL}
+    if SHORE_AI_BACKEND in ("gemini", "vertex"):
+        return {"placement": "online", "label": "Online", "backend": SHORE_AI_BACKEND, "model": GEMINI_MODEL}
+    return {"placement": "auto", "label": "Edge server", "backend": "auto", "model": OLLAMA_STRUCTURE_MODEL}
+
+
 @app.get("/healthz", tags=["System"])
 def shore_healthz():
     """Health check endpoint probed by edge sync worker and load balancers."""
-    return {"status": "ok", "plane": "shore"}
+    return {"status": "ok", "plane": "shore", "ai": _ai_status()}
 
 
 @app.get("/", tags=["System"])

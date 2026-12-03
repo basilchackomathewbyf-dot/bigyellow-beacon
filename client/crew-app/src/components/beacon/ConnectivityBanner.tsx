@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { CloudOff, RadioTower, Satellite } from "lucide-react";
+import { CloudOff, RadioTower, Satellite, Server, Sparkles } from "lucide-react";
+import { API_BASE_URL } from "@/api/config";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSyncStatus, qk } from "@/hooks/queries";
 import { events } from "@/api/events";
@@ -17,6 +18,8 @@ export function ConnectivityBanner() {
   const sync = useSyncStatus();
   const pending = useOutboxCount();
   const [online, setOnline] = useState(true);
+  const [aiLabel, setAiLabel] = useState<string | null>(null);
+  const [aiPlacement, setAiPlacement] = useState<"edge" | "online" | null>(null);
 
   useEffect(() => {
     setOnline(navigator.onLine);
@@ -24,7 +27,25 @@ export function ConnectivityBanner() {
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
     const un = events.on("sync.status", () => qc.invalidateQueries({ queryKey: qk.sync }));
-    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); un(); };
+    let stop = false;
+    const loadAi = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL.replace(/\/+$/, "")}/healthz`);
+        if (!res.ok) return;
+        const body = await res.json();
+        if (stop || !body?.ai?.label) return;
+        setAiLabel(body.ai.label);
+        setAiPlacement(body.ai.placement === "online" ? "online" : "edge");
+      } catch {
+        if (!stop) {
+          setAiLabel(null);
+          setAiPlacement(null);
+        }
+      }
+    };
+    void loadAi();
+    const timer = window.setInterval(loadAi, 15000);
+    return () => { stop = true; window.clearInterval(timer); window.removeEventListener("online", on); window.removeEventListener("offline", off); un(); };
   }, [qc]);
 
   const reachable = online && !sync.isError;
@@ -45,6 +66,13 @@ export function ConnectivityBanner() {
     <div role="status" aria-live="polite" className={cn("flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-medium", cfg.cls)}>
       <Icon className="size-3.5" aria-hidden />
       <span className="truncate">{cfg.text}</span>
+      {aiLabel && (
+        <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 text-[11px] text-foreground shadow-soft">
+          {aiPlacement === "online" ? <Sparkles className="size-3" aria-hidden /> : <Server className="size-3" aria-hidden />}
+          {aiPlacement === "online" ? "Online" : "Edge server"}
+          {aiLabel !== "Online" && aiLabel !== "Edge server" ? ` · ${aiLabel}` : ""}
+        </span>
+      )}
       {pending > 0 && <span className="ml-1 rounded-full bg-card px-2 py-0.5 text-[11px] text-foreground shadow-soft">{pending} waiting to send</span>}
     </div>
   );

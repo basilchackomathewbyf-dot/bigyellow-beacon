@@ -78,6 +78,7 @@ class AIGateway:
         self.embeddings_url = f"{OLLAMA_HOST}/api/embeddings"
         self.whisper_model = None
         self.last_chat_model = None
+        self._gemini_client = None
 
     # ------------------------------------------------------------------
     # Safety rails
@@ -233,12 +234,6 @@ class AIGateway:
         else:
             clarifying = model_clarifying_question or DEFAULT_CLARIFYING_QUESTION
 
-        duplicate_info = None
-        if db:
-            duplicate_info = await self.check_duplicate_tickets(
-                db, parsed_fields.title_en, parsed_fields.description_en
-            )
-
         return {
             "draft_id": draft_id,
             "original_language": self.detect_language(input_text),
@@ -246,7 +241,7 @@ class AIGateway:
             "fields": parsed_fields.model_dump(),
             "clarifying_question": clarifying,
             "confidence": model_confidence if model_confidence is not None else 0.94,
-            "duplicate_info": duplicate_info,
+            "duplicate_info": None,
             "model": model_label,
         }
 
@@ -371,6 +366,23 @@ class AIGateway:
     def _cloud_configured(self) -> bool:
         return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
 
+    def _client(self):
+        if self._gemini_client is None:
+            from google import genai
+            from google.genai import types
+
+            http_options = types.HttpOptions(timeout=20_000)
+            if GOOGLE_CLOUD_PROJECT:
+                self._gemini_client = genai.Client(
+                    vertexai=True,
+                    project=GOOGLE_CLOUD_PROJECT,
+                    location=GOOGLE_CLOUD_LOCATION,
+                    http_options=http_options,
+                )
+            else:
+                self._gemini_client = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
+        return self._gemini_client
+
     def _cloud_label(self) -> str:
         prefix = "vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/"
         return prefix + GEMINI_MODEL
@@ -417,18 +429,9 @@ class AIGateway:
         images: Optional[List[bytes]],
     ) -> Optional[str]:
         try:
-            from google import genai
             from google.genai import types
 
-            if GOOGLE_CLOUD_PROJECT:
-                client = genai.Client(
-                    vertexai=True,
-                    project=GOOGLE_CLOUD_PROJECT,
-                    location=GOOGLE_CLOUD_LOCATION,
-                )
-            else:
-                client = genai.Client(api_key=GEMINI_API_KEY)
-
+            client = self._client()
             parts: List[Any] = []
             for image in images or []:
                 parts.append(types.Part.from_bytes(data=image, mime_type=_image_mime(image)))
@@ -519,42 +522,45 @@ class AIGateway:
         location = "Deck / Machinery Space"
         sev = 3
 
-        if any(w in lower for w in ("slip", "trip", "fall", "water", "wet", "deck")):
-            hazard = HazardType.SLIP_TRIP_FALL.value
-            ism = IsmCategory.UNSAFE_CONDITION.value
-            location = "Main Deck Walkway"
-            sev = 2
-        elif any(w in lower for w in ("fire", "smoke", "ignition")):
+        def mentions(*words: str) -> bool:
+            return any(re.search(rf"\b{re.escape(word)}\b", lower) for word in words)
+
+        if mentions("fire", "smoke", "ignition"):
             hazard = HazardType.FIRE.value
             ism = IsmCategory.EQUIPMENT_FAILURE.value
             location = "Engine Room Platform"
             sev = 4
-        elif any(w in lower for w in ("fuel", "oil", "pipe", "engine", "leak", "hydraulic")):
-            hazard = HazardType.MACHINERY.value
-            ism = IsmCategory.EQUIPMENT_FAILURE.value
-            location = "Engine Room Platform"
-            sev = 4
-        elif any(w in lower for w in ("mooring", "rope", "wire", "line", "snap", "winch")):
+        elif mentions("mooring", "winch", "rope", "snap", "snapped"):
             hazard = HazardType.MOORING.value
             ism = IsmCategory.UNSAFE_ACT.value
             location = "Poop Deck / Forecastle"
             sev = 4
-        elif any(w in lower for w in ("crane", "lifting", "hoist")):
+        elif mentions("crane", "lifting", "hoist"):
             hazard = HazardType.CRANE_LIFTING.value
             ism = IsmCategory.PROCEDURE_GAP.value
             location = "Main Deck Crane Station"
             sev = 4
-        elif any(w in lower for w in ("electric", "wiring", "cable", "shock")):
+        elif mentions("electric", "wiring", "cable", "shock"):
             hazard = HazardType.ELECTRICAL.value
             ism = IsmCategory.UNSAFE_CONDITION.value
             location = "Accommodation / Machinery Space"
             sev = 3
-        elif any(w in lower for w in ("chemical", "corrosive", "toxic")):
+        elif mentions("chemical", "corrosive", "toxic"):
             hazard = HazardType.CHEMICAL.value
             ism = IsmCategory.PROCEDURE_GAP.value
             location = "Chemical Store / Deck"
             sev = 4
-        elif any(w in lower for w in ("gas", "oxygen", "tank", "enclosed", "confined")):
+        elif mentions("fuel", "oil", "pipe", "engine", "leak", "hydraulic"):
+            hazard = HazardType.MACHINERY.value
+            ism = IsmCategory.EQUIPMENT_FAILURE.value
+            location = "Engine Room Platform"
+            sev = 4
+        elif mentions("slip", "slipped", "trip", "tripped", "fall", "fell", "wet", "slippery"):
+            hazard = HazardType.SLIP_TRIP_FALL.value
+            ism = IsmCategory.UNSAFE_CONDITION.value
+            location = "Main Deck Walkway"
+            sev = 2
+        elif mentions("gas", "oxygen", "tank", "enclosed", "confined"):
             hazard = HazardType.ENCLOSED_SPACE.value
             ism = IsmCategory.PROCEDURE_GAP.value
             location = "Ballast Tank / Cofferdam"

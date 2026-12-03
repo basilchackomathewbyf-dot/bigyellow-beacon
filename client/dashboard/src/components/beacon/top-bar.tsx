@@ -1,7 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LogOut, RadioTower, Search } from "lucide-react";
+import { LogOut, RadioTower, Search, Server, Sparkles } from "lucide-react";
+import { EDGE_HEALTH_URL } from "@/api/config";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFleetOverview } from "@/hooks/use-content";
 import { useTickets } from "@/hooks/use-tickets";
@@ -32,6 +33,23 @@ export function TopBar() {
     navigate({ to: "/tickets/$ticketId", params: { ticketId: id } });
   };
   const initials = user?.name.split(" ").map((p) => p[0]).join("") ?? "";
+  const [ai, setAi] = useState<{ label: string; placement: string } | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        const res = await fetch(EDGE_HEALTH_URL);
+        if (!res.ok) throw new Error("health");
+        const body = await res.json();
+        if (!stop) setAi(body?.ai ?? null);
+      } catch {
+        if (!stop) setAi(null);
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, 15000);
+    return () => { stop = true; window.clearInterval(timer); };
+  }, []);
 
   return (
     <header className="sticky top-0 z-20 flex h-16 items-center gap-4 border-b bg-card/85 px-6 backdrop-blur xl:px-8">
@@ -71,6 +89,10 @@ export function TopBar() {
       </Popover>
 
       <div className="ml-auto flex items-center gap-4">
+        <div className="flex items-center gap-1.5 rounded-full border bg-background px-3 py-1.5 text-xs font-medium">
+          {ai?.placement === "online" ? <Sparkles className="size-3.5 text-primary" aria-hidden /> : <Server className="size-3.5" aria-hidden />}
+          <span>{ai ? (ai.placement === "online" ? "Online" : "Edge server") : "Edge server unreachable"}</span>
+        </div>
         {fleet && (
           <div className="flex items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-xs text-muted-foreground">
             <span className="relative flex size-2">

@@ -102,19 +102,30 @@ def embed_text(text: str) -> Optional[List[float]]:
     return None
 
 
+_gemini_client_cached = None
+
+
 def _gemini_client():
     """Builds a google-genai client for Vertex (project) or AI Studio (API key)."""
+    global _gemini_client_cached
+    if _gemini_client_cached is not None:
+        return _gemini_client_cached
     from google import genai
+    from google.genai import types
 
+    http_options = types.HttpOptions(timeout=20_000)
     if GOOGLE_CLOUD_PROJECT:
-        return genai.Client(
+        _gemini_client_cached = genai.Client(
             vertexai=True,
             project=GOOGLE_CLOUD_PROJECT,
             location=GOOGLE_CLOUD_LOCATION,
+            http_options=http_options,
         )
-    if GEMINI_API_KEY:
-        return genai.Client(api_key=GEMINI_API_KEY)
-    raise RuntimeError("No Gemini credentials configured (GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)")
+    elif GEMINI_API_KEY:
+        _gemini_client_cached = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
+    else:
+        raise RuntimeError("No Gemini credentials configured (GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)")
+    return _gemini_client_cached
 
 
 def _gemini_generate_json(prompt: str, schema, temperature: float = 0.2) -> Optional[str]:

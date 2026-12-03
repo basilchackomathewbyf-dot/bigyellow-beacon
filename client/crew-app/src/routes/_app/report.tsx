@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { ArrowRight, ArrowUp, Check, ChevronDown, Loader2, Mic, PartyPopper, ShieldCheck, Sparkles, Square, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { useAnswerDraft, useCreateDraft, useStructure, useSubmitReport } from "@/hooks/queries";
+import { useAnswerDraft, useCreateDraft, useStructure } from "@/hooks/queries";
+import { enqueue, isUnreachable, sendOrQueue } from "@/lib/outbox";
 import type { ReportFields, StructureResult, Ticket } from "@/api/types";
 import { HAZARDS, ISM, SEVERITY } from "@/lib/labels";
 import { MAX_PHOTOS, addPhotos, severityTone } from "@/lib/rules";
@@ -79,21 +80,22 @@ function Report() {
   const draft = useCreateDraft();
   const struct = useStructure();
   const ans = useAnswerDraft();
-  const submit = useSubmitReport();
+  const [sending, setSending] = useState(false);
 
   const hasInput = !!audio || photos.length > 0 || text.trim().length > 0;
   const question = phase === "review" ? structure?.clarifying_question : undefined;
   const step = phase === "compose" ? 0 : phase === "thinking" || phase === "review" ? 1 : 2;
 
   const sendCapture = async () => {
-    setSentText(text.trim());
+    const captured = text.trim();
+    setSentText(captured);
     setText("");
     setPhase("thinking");
     try {
       const d = await draft.mutateAsync({
         audio: audio ?? undefined,
         photos,
-        text: text.trim() || undefined,
+        text: captured || undefined,
         duration: mic.elapsed > 0 ? mic.elapsed : undefined,
       });
       setDraftId(d.draft_id);
@@ -105,11 +107,24 @@ function Report() {
       });
       setPhase("review");
     } catch (ex: unknown) {
+      if (isUnreachable(ex)) {
+        await enqueue("report_capture", {
+          text: captured,
+          audio: audio ?? undefined,
+          photos,
+          duration: mic.elapsed > 0 ? mic.elapsed : undefined,
+          share,
+        });
+        toast.success("Saved on this phone. It will send when the ship server is back.");
+        setText(captured);
+        setPhase("compose");
+        return;
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const errObj = ex as any;
       const msg = errObj?.detail?.error || errObj?.error || (ex instanceof Error ? ex.message : "Couldn't reach the ship server. Please try again.");
       toast.error(msg);
-      setText(sentText);
+      setText(captured);
       setPhase("compose");
     }
   };
@@ -123,10 +138,21 @@ function Report() {
     setStructure((s) => s && { ...s, clarifying_question: undefined });
   };
   const send = async () => {
+    setSending(true);
     try {
-      setTicket(await submit.mutateAsync({ draft_id: draftId, fields: fields!, share }));
+      const sent = await sendOrQueue<Ticket>("report", { draft_id: draftId, fields: fields!, share });
+      if (sent.queued) {
+        toast.success("Saved on this phone. It will send when the ship server is back.");
+        setPhase("done");
+        return;
+      }
+      setTicket(sent.result);
       setPhase("done");
-    } catch { toast.error("Couldn't send. Please try again."); }
+    } catch {
+      toast.error("Couldn't send. Please try again.");
+    } finally {
+      setSending(false);
+    }
   };
   const restart = () => {
     setPhase("compose"); setText(""); setPhotos([]); setAudio(null); mic.discard(); setSentText("");
@@ -198,6 +224,7 @@ function Report() {
         {fields && phase !== "compose" && phase !== "thinking" && (
           <BeaconSays>
             <p className={bubble}>Here's what I understood. Tap anything to fix it.</p>
+            {structure?.model && <p className="px-1 text-[11px] text-muted-foreground">AI generated · {structure.model}</p>}
             <div className="space-y-3 rounded-3xl bg-card p-4 shadow-soft">
               <Input value={fields.title_en} onChange={(e) => set("title_en", e.target.value)} aria-label="Title" className="h-auto border-0 bg-transparent p-0 font-display text-lg font-bold shadow-none focus-visible:ring-0" />
               <Input value={fields.location_on_board} onChange={(e) => set("location_on_board", e.target.value)} placeholder="Location on board" aria-label="Location" className="h-10 rounded-xl bg-muted/60" />
@@ -271,8 +298,8 @@ function Report() {
             </div>
             <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-secondary" />Shore never sees names.</p>
             {phase === "privacy" && (
-              <Button className="h-14 w-full rounded-2xl bg-sunrise text-base font-bold shadow-glow" disabled={submit.isPending} onClick={send}>
-                {submit.isPending ? <Loader2 className="size-5 animate-spin" /> : "Send report"}
+              <Button className="h-14 w-full rounded-2xl bg-sunrise text-base font-bold shadow-glow" disabled={sending} onClick={send}>
+                {sending ? <Loader2 className="size-5 animate-spin" /> : "Send report"}
               </Button>
             )}
           </BeaconSays>

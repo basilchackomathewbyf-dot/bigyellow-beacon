@@ -1,11 +1,11 @@
 import Dexie, { type Table } from "dexie";
 import { ApiError } from "@/api/types";
-import { postMessage } from "@/api/endpoints/reports";
+import { createDraft, postMessage, structureDraft, submitReport } from "@/api/endpoints/reports";
 import { startCheckin } from "@/api/endpoints/checkins";
 import { anchorReact, learningAck } from "@/api/endpoints/content";
 
 /** Offline writes are queued here (IndexedDB) and flushed when the ship server is reachable. */
-export type OutboxKind = "message" | "checkin_quick" | "anchor_react" | "learning_ack";
+export type OutboxKind = "message" | "checkin_quick" | "anchor_react" | "learning_ack" | "report" | "report_capture";
 export interface OutboxRow { id?: number; kind: OutboxKind; payload: unknown; created_at: string }
 
 class BeaconDb extends Dexie {
@@ -27,15 +27,32 @@ export const onOutboxChange = (fn: (n: number) => void) => {
   return () => { listeners.delete(fn); };
 };
 
-const isUnreachable = (e: unknown) =>
-  (e instanceof ApiError && e.status === 0) || (typeof navigator !== "undefined" && !navigator.onLine);
+export const isUnreachable = (e: unknown) =>
+  (e instanceof ApiError && (e.status === 0 || e.status >= 500)) ||
+  (e instanceof TypeError) ||
+  (typeof navigator !== "undefined" && !navigator.onLine);
 
 const runners: Record<OutboxKind, (p: any) => Promise<unknown>> = {
   message: (p) => postMessage(p.ticketId, p.body),
   checkin_quick: (p) => startCheckin(p),
   anchor_react: (p) => anchorReact(p.id, p.r),
   learning_ack: (p) => learningAck(p.id, p.body),
+  report: (p) => submitReport(p.draft_id, p.fields, p.share),
+  report_capture: async (p) => {
+    const draft = await createDraft({ text: p.text, audio: p.audio, photos: p.photos, duration: p.duration });
+    const structured = await structureDraft(draft.draft_id);
+    const fields = {
+      ...structured.fields,
+      description_en: structured.fields.description_en || structured.transcript_original || p.text || "",
+    };
+    return submitReport(draft.draft_id, fields, Boolean(p.share));
+  },
 };
+
+export async function enqueue(kind: OutboxKind, payload: unknown) {
+  await db().outbox.add({ kind, payload, created_at: new Date().toISOString() });
+  await notify();
+}
 
 /** Try the write; if the ship server is unreachable, queue it and return { queued: true }. */
 export async function sendOrQueue<T>(kind: OutboxKind, payload: unknown): Promise<{ queued: false; result: T } | { queued: true }> {

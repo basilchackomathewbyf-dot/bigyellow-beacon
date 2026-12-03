@@ -77,6 +77,7 @@ export interface StructureResult {
   fields: ReportFields;
   clarifying_question?: string;
   confidence: number;
+  model?: string;
 }
 
 export interface DraftInput {

@@ -49,7 +49,12 @@ export async function api<T>(
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
-  const res = await fetch(buildUrl(path), { method, headers, body: payload });
+  let res: Response;
+  try {
+    res = await fetch(buildUrl(path), { method, headers, body: payload });
+  } catch {
+    throw new ApiError(0, "Ship server unreachable");
+  }
   if (!res.ok) {
     const text = await res.text();
     let message = text;

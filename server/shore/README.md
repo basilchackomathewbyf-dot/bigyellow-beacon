@@ -67,7 +67,7 @@ ollama pull embeddinggemma   # precedent similarity search
 | `GOOGLE_CLOUD_PROJECT` | (empty) | Enables Vertex fallback |
 | `GOOGLE_CLOUD_LOCATION` | `us-central1` | Vertex region |
 | `GEMINI_API_KEY` | (empty) | Enables AI Studio fallback |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Cloud model name |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Cloud model name |
 
 ### Smoke checks
 ```bash

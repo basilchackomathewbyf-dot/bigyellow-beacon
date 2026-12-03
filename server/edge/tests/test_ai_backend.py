@@ -91,7 +91,7 @@ def test_gemini_failure_uses_keyword_fallback(monkeypatch):
     result = asyncio.run(gateway.structure_near_miss_report("draft-3", "hydraulic leak on the crane"))
 
     assert result["model"] == "keyword-fallback"
-    assert result["fields"]["hazard_type"] == "machinery"
+    assert result["fields"]["hazard_type"] == "crane_lifting"
 
 
 def test_gemini_without_credentials_does_not_call_the_api(monkeypatch):
@@ -145,3 +145,10 @@ def test_master_brief_uses_selected_backend(monkeypatch):
 
     assert result["model"] == "gemini/gemini-2.5-flash"
     assert result["headline"] == "Check the crane"
+
+
+def test_keyword_fallback_does_not_treat_deck_as_a_slip():
+    fields = gw.AIGateway()._generate_fallback_fields(
+        "On the main deck a mooring line snapped near the winch. Nobody was hurt."
+    )
+    assert fields.hazard_type == "mooring"

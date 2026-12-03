@@ -11,7 +11,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import PORT, HOST, DEBUG, VESSEL_ID, ROOT_PATH
+from config import (
+    PORT,
+    HOST,
+    DEBUG,
+    VESSEL_ID,
+    ROOT_PATH,
+    EDGE_AI_BACKEND,
+    GEMINI_MODEL,
+    OLLAMA_STRUCTURE_MODEL,
+)
 from db import init_edge_db
 from middleware.idempotency import IdempotencyMiddleware
 from request_logging import RequestLoggingMiddleware
@@ -150,6 +159,29 @@ def edge_docs_redirect():
     return RedirectResponse(url="/docs")
 
 
+def _ai_status():
+    if EDGE_AI_BACKEND == "ollama":
+        return {
+            "placement": "edge",
+            "label": "Edge server",
+            "backend": "ollama",
+            "model": OLLAMA_STRUCTURE_MODEL,
+        }
+    if EDGE_AI_BACKEND in ("gemini", "vertex"):
+        return {
+            "placement": "online",
+            "label": "Online",
+            "backend": EDGE_AI_BACKEND,
+            "model": GEMINI_MODEL,
+        }
+    return {
+        "placement": "auto",
+        "label": "Edge server",
+        "backend": "auto",
+        "model": OLLAMA_STRUCTURE_MODEL,
+    }
+
+
 @app.get("/health", tags=["System"])
 @app.get("/healthz", tags=["System"])
 def edge_health():
@@ -158,4 +190,5 @@ def edge_health():
         "plane": "edge",
         "vessel_id": VESSEL_ID,
         "engine": "FastAPI + SQLite/Postgres (SQLAlchemy 2)",
+        "ai": _ai_status(),
     }

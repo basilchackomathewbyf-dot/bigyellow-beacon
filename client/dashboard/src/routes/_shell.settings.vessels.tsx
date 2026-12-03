@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ShieldAlert } from "lucide-react";
@@ -7,6 +8,7 @@ import { relTime } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/beacon/chips";
 import { Button } from "@/components/ui/button";
+import { EDGE_HEALTH_URL } from "@/api/config";
 
 export const Route = createFileRoute("/_shell/settings/vessels")({
   head: () => ({
@@ -26,6 +28,15 @@ function VesselsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { data, isLoading, isError, refetch } = useVessels();
+  const [ai, setAi] = useState<{ label: string; model?: string; placement: string } | null>(null);
+  useEffect(() => {
+    let stop = false;
+    fetch(EDGE_HEALTH_URL)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => { if (!stop) setAi(body?.ai ?? null); })
+      .catch(() => { if (!stop) setAi(null); });
+    return () => { stop = true; };
+  }, []);
   if (user?.role !== "admin")
     return (
       <div className="surface-card flex items-center gap-3 p-8 text-muted-foreground">
@@ -35,6 +46,12 @@ function VesselsPage() {
   return (
     <div>
       <PageHeader title={t("vessels.title")} subtitle={t("vessels.subtitle")} />
+      <div className="surface-card mb-4 flex items-center justify-between px-4 py-3 text-sm">
+        <span className="text-muted-foreground">Crew and Master model</span>
+        <span className="font-medium">
+          {ai ? `${ai.placement === "online" ? "Online" : "Edge server"}${ai.model ? ` · ${ai.model}` : ""}` : "Edge server unreachable"}
+        </span>
+      </div>
       <div className="surface-card overflow-hidden">
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/50">
