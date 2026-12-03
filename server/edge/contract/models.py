@@ -136,6 +136,7 @@ class TicketStructureResponse(BaseModel):
     fields: TicketFields
     clarifying_question: Optional[str] = None
     confidence: float = 0.95
+    model: Optional[str] = None
 
 
 class TicketAction(BaseModel):

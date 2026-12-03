@@ -495,6 +495,7 @@ async def structure_draft(
         fields=fields,
         clarifying_question=cq,
         confidence=struct_res.get("confidence", 0.95),
+        model=struct_res.get("model"),
     )
 
 

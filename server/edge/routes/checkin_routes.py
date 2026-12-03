@@ -225,6 +225,7 @@ async def checkin_chat_turn(
             "done": False,
             "prompt": reply,
             "checkin_id": checkin_id,
+            "model": ai_gateway.last_chat_model,
         }
 
     # Second+ crew turn → close, persist scores (no transcript), mark day done
@@ -273,6 +274,7 @@ async def checkin_chat_turn(
         "finished": True,
         "checkin_id": checkin_id,
         "transcript_stored": False,
+        "model": ai_gateway.last_chat_model,
     }
 
 

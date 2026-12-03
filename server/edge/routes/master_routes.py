@@ -450,7 +450,7 @@ async def build_morning_brief(vessel_id: str, db: Session) -> Dict[str, Any]:
             brief["recommended_action"] = ai_brief["recommended_action"]
         if ai_brief.get("fleet_context"):
             brief["fleet_context"] = ai_brief["fleet_context"]
-        brief["generated_by_model"] = "ollama"
+        brief["generated_by_model"] = ai_brief.get("model") or "keyword-fallback"
 
     return brief
 

@@ -1,18 +1,20 @@
 """
-Edge AI Gateway (local Ollama on the shipboard VM / mini-PC GPU):
-- gemma3n:e4b  -> near-miss structuring + Master morning brief (format=json, temp 0.2)
-- gemma3n:e2b  -> wellbeing check-in chat (temp 0.5)
-- gemma3:4b    -> vision description of hazard photos (photo-only drafts)
-- embeddinggemma -> duplicate-ticket detection (cosine > 0.85 within 7 days)
-- faster-whisper -> voice memo transcription (CUDA first, CPU fallback)
-- Versioned prompts in prompts/<task>/v<n>.md
-- Pydantic validation with 1 retry (error appended), then fallback to keyword heuristics
-- Safety rails run before and after EVERY model call
+Edge AI Gateway.
+
+EDGE_AI_BACKEND selects the model:
+- "ollama"  -> local Gemma through Ollama, the current shipboard path
+- "gemini"  -> the same prompts through the Gemini API (demo)
+- "vertex"  -> Gemini on Vertex AI
+- "auto"    -> Gemma first, then Gemini
+
+Duplicate search stays on embeddinggemma when Gemma is selected, and on
+keyword overlap when the backend is Gemini or Vertex.
 """
 
 import re
 import math
 import os
+import asyncio
 import tempfile
 import json
 import base64
@@ -28,6 +30,11 @@ from contract.models import TicketFields
 from contract.enums import HazardType, IsmCategory
 from db_models import TicketModel
 from config import (
+    EDGE_AI_BACKEND,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    GOOGLE_CLOUD_PROJECT,
+    GOOGLE_CLOUD_LOCATION,
     OLLAMA_HOST,
     OLLAMA_STRUCTURE_MODEL,
     OLLAMA_CHAT_MODEL,
@@ -70,6 +77,7 @@ class AIGateway:
         self.generate_url = f"{OLLAMA_HOST}/api/generate"
         self.embeddings_url = f"{OLLAMA_HOST}/api/embeddings"
         self.whisper_model = None
+        self.last_chat_model = None
 
     # ------------------------------------------------------------------
     # Safety rails
@@ -146,23 +154,23 @@ class AIGateway:
         if not photo_bytes_list:
             return None
 
-        images_b64 = [base64.b64encode(b).decode("ascii") for b in photo_bytes_list[:3]]
         prompt = (
             "You are a shipboard maritime safety assistant. Describe the hazard or unsafe "
             "condition visible in the attached photo(s) from an ocean-going commercial vessel, "
             "in 2-3 factual sentences. Mention equipment, location cues, and the hazard type. "
             "Do not mention any people's names or faces."
         )
-        raw = await self._call_ollama(
+        raw, model_label = await self._generate(
             prompt,
-            model=OLLAMA_VISION_MODEL,
             temperature=0.2,
-            format="",
-            images=images_b64,
+            json_mode=False,
+            images=photo_bytes_list[:3],
+            ollama_model=OLLAMA_VISION_MODEL,
         )
         if raw:
+            logger.info("Photo description produced by %s", model_label)
             return raw.strip()
-        logger.warning("Vision model %s unavailable for photo description", OLLAMA_VISION_MODEL)
+        logger.warning("Vision model unavailable for photo description")
         return None
 
     # ------------------------------------------------------------------
@@ -184,7 +192,12 @@ class AIGateway:
         model_clarifying_question: Optional[str] = None
         model_confidence: Optional[float] = None
 
-        raw_res = await self._call_ollama(full_prompt, model=OLLAMA_STRUCTURE_MODEL, temperature=0.2, format="json")
+        raw_res, model_label = await self._generate(
+            full_prompt,
+            temperature=0.2,
+            json_mode=True,
+            ollama_model=OLLAMA_STRUCTURE_MODEL,
+        )
         if raw_res:
             parsed_fields, model_clarifying_question, model_confidence, error = self._parse_structure_json(raw_res)
             if not parsed_fields and error:
@@ -192,15 +205,21 @@ class AIGateway:
                     f"{full_prompt}\n\nYour previous response failed validation with error:\n{error}\n"
                     "Return ONLY valid JSON matching the exact schema required."
                 )
-                retry_res = await self._call_ollama(
-                    retry_prompt, model=OLLAMA_STRUCTURE_MODEL, temperature=0.1, format="json"
+                retry_res, retry_label = await self._generate(
+                    retry_prompt,
+                    temperature=0.1,
+                    json_mode=True,
+                    ollama_model=OLLAMA_STRUCTURE_MODEL,
                 )
                 if retry_res:
                     parsed_fields, model_clarifying_question, model_confidence, _ = self._parse_structure_json(retry_res)
+                    if parsed_fields:
+                        model_label = retry_label
 
         if not parsed_fields:
             logger.info("Falling back to keyword heuristics for draft %s", draft_id)
             parsed_fields = self._generate_fallback_fields(input_text)
+            model_label = "keyword-fallback"
 
         if self.check_safety_rails(f"{parsed_fields.title_en} {parsed_fields.description_en}"):
             raise SafetyRailTriggeredException()
@@ -228,6 +247,7 @@ class AIGateway:
             "clarifying_question": clarifying,
             "confidence": model_confidence if model_confidence is not None else 0.94,
             "duplicate_info": duplicate_info,
+            "model": model_label,
         }
 
     @staticmethod
@@ -282,12 +302,19 @@ class AIGateway:
         dialogue = "\n".join([f"{m.get('role', 'user')}: {m.get('content', '')}" for m in conversation_history])
         full_prompt = f"{prompt_template}\n\nCurrent Conversation:\n{dialogue}\nassistant:"
 
-        response = await self._call_ollama(full_prompt, model=OLLAMA_CHAT_MODEL, temperature=0.5, format="")
+        response, model_label = await self._generate(
+            full_prompt,
+            temperature=0.5,
+            json_mode=False,
+            ollama_model=OLLAMA_CHAT_MODEL,
+        )
         if not response:
             response = (
                 "Thank you for sharing that with me. It takes real resilience to manage watches and sea conditions. "
                 "How are your rest hours feeling this week?"
             )
+            model_label = "scripted-fallback"
+        self.last_chat_model = model_label
 
         if self.check_safety_rails(response):
             raise SafetyRailTriggeredException()
@@ -310,7 +337,12 @@ class AIGateway:
             "fleet_context (string).\n\n"
             f"Anonymized shipboard hazard data:\n{hazard_summary}"
         )
-        raw = await self._call_ollama(full_prompt, model=OLLAMA_STRUCTURE_MODEL, temperature=0.2, format="json")
+        raw, model_label = await self._generate(
+            full_prompt,
+            temperature=0.2,
+            json_mode=True,
+            ollama_model=OLLAMA_STRUCTURE_MODEL,
+        )
         if not raw:
             return None
         try:
@@ -320,10 +352,101 @@ class AIGateway:
                     "headline": str(data.get("headline", "")).strip(),
                     "recommended_action": str(data.get("recommended_action", "")).strip(),
                     "fleet_context": str(data.get("fleet_context", "")).strip(),
+                    "model": model_label,
                 }
         except json.JSONDecodeError as e:
             logger.warning("Master brief JSON parse failed: %s", e)
         return None
+
+    # ------------------------------------------------------------------
+    # Backend selection: Gemma (Ollama) or Gemini
+    # ------------------------------------------------------------------
+    def _backend_chain(self) -> List[str]:
+        if EDGE_AI_BACKEND == "ollama":
+            return ["ollama"]
+        if EDGE_AI_BACKEND in ("gemini", "vertex"):
+            return ["cloud"]
+        return ["ollama", "cloud"]
+
+    def _cloud_configured(self) -> bool:
+        return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
+
+    def _cloud_label(self) -> str:
+        prefix = "vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/"
+        return prefix + GEMINI_MODEL
+
+    async def _generate(
+        self,
+        prompt: str,
+        temperature: float = 0.2,
+        json_mode: bool = False,
+        images: Optional[List[bytes]] = None,
+        ollama_model: Optional[str] = None,
+    ):
+        """Returns (text, model_label). Either value is None when that backend did not answer."""
+        for backend in self._backend_chain():
+            if backend == "ollama":
+                images_b64 = None
+                if images:
+                    images_b64 = [base64.b64encode(b).decode("ascii") for b in images]
+                raw = await self._call_ollama(
+                    prompt,
+                    model=ollama_model,
+                    temperature=temperature,
+                    format="json" if json_mode else "",
+                    images=images_b64,
+                )
+                label = f"ollama/{ollama_model or OLLAMA_STRUCTURE_MODEL}"
+            else:
+                if not self._cloud_configured():
+                    logger.warning("Gemini selected but no GEMINI_API_KEY or GOOGLE_CLOUD_PROJECT is set")
+                    continue
+                raw = await asyncio.to_thread(
+                    self._call_gemini, prompt, temperature, json_mode, images
+                )
+                label = self._cloud_label()
+            if raw:
+                return raw, label
+        return None, None
+
+    def _call_gemini(
+        self,
+        prompt: str,
+        temperature: float,
+        json_mode: bool,
+        images: Optional[List[bytes]],
+    ) -> Optional[str]:
+        try:
+            from google import genai
+            from google.genai import types
+
+            if GOOGLE_CLOUD_PROJECT:
+                client = genai.Client(
+                    vertexai=True,
+                    project=GOOGLE_CLOUD_PROJECT,
+                    location=GOOGLE_CLOUD_LOCATION,
+                )
+            else:
+                client = genai.Client(api_key=GEMINI_API_KEY)
+
+            parts: List[Any] = []
+            for image in images or []:
+                parts.append(types.Part.from_bytes(data=image, mime_type=_image_mime(image)))
+            parts.append(prompt)
+            config_kwargs = {"temperature": temperature}
+            if json_mode:
+                config_kwargs["response_mime_type"] = "application/json"
+            config = types.GenerateContentConfig(**config_kwargs)
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=parts,
+                config=config,
+            )
+            text = (response.text or "").strip()
+            return text or None
+        except Exception as e:
+            logger.warning("Gemini call failed: %s", e)
+            return None
 
     # ------------------------------------------------------------------
     # Ollama HTTP helpers
@@ -466,6 +589,10 @@ class AIGateway:
 
         new_text = f"{new_title} {new_desc}".strip()
 
+        # Gemini has no embeddinggemma equivalent here. Keyword overlap covers that path.
+        if EDGE_AI_BACKEND in ("gemini", "vertex"):
+            return self._check_duplicate_jaccard(recent_tickets, new_text, threshold)
+
         # Preferred path: embeddinggemma cosine similarity
         new_emb = await self._embed_text(new_text)
         if new_emb:
@@ -527,6 +654,16 @@ class AIGateway:
                 "method": "token_overlap",
             }
         return None
+
+
+def _image_mime(data: bytes) -> str:
+    if data.startswith(b"\x89PNG"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data.startswith(b"RIFF") and b"WEBP" in data[:16]:
+        return "image/webp"
+    return "image/jpeg"
 
 
 ai_gateway = AIGateway()
