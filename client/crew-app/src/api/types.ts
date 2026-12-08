@@ -1,5 +1,15 @@
+import type { CrewLanguageCode } from "@/lib/languages";
+
 export type Role = "crew" | "master";
-export type Language = "en" | "hi";
+/** Fleet crew language code — see GET /languages and lib/languages.ts */
+export type Language = CrewLanguageCode;
+
+export interface CrewLanguagesResponse {
+  source?: string;
+  languages: { code: string; name: string; label: string; pinned?: boolean }[];
+  pinned?: string[];
+  default: string;
+}
 
 export interface User {
   id: string;

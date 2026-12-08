@@ -4,9 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Bell, CalendarCheck, ChevronRight, Flame, Lightbulb, LogOut, ArrowLeftRight, Ship, ShieldCheck, Crown, Users } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/lib/session";
-import { useUpdatePrefs, useHistory } from "@/hooks/queries";
-import { LANGUAGES } from "@/i18n";
-import type { Language } from "@/api/types";
+import { useHistory } from "@/hooks/queries";
+import { LanguageSelect } from "@/components/beacon/LanguageSelect";
 import { MOOD_LABEL } from "@/lib/labels";
 import { moodBg, moodIcon } from "@/lib/moods";
 import { PageHeader, Empty } from "@/components/beacon/bits";
@@ -92,12 +91,10 @@ function CheckinJourney() {
 }
 
 function Profile() {
-  const { t, i18n } = useTranslation();
-  const { user, update, signOut } = useSession();
+  const { t } = useTranslation();
+  const { user, signOut } = useSession();
   const [roleSwitchOpen, setRoleSwitchOpen] = useState(false);
-  const prefs = useUpdatePrefs();
   const nav = useNavigate();
-  const setLang = async (l: Language) => { await i18n.changeLanguage(l); update(await prefs.mutateAsync({ language: l })); };
 
   const isMaster = user?.role === "master";
   const rankBand = user?.rank_band || (isMaster ? "Officer" : "Rating");
@@ -150,13 +147,8 @@ function Profile() {
 
       <CheckinJourney />
 
-      <div className="surface space-y-3 p-5">
-        <p className="text-sm font-semibold">{t("common.language")}</p>
-        <div className="grid grid-cols-2 gap-2">
-          {LANGUAGES.map((l) => (
-            <button key={l.code} onClick={() => setLang(l.code)} className={cn("tap rounded-xl border font-medium", i18n.language === l.code ? "border-primary bg-primary-soft text-primary" : "")}>{l.label}</button>
-          ))}
-        </div>
+      <div className="surface p-5">
+        <LanguageSelect />
       </div>
       {user!.role === "master" && (
         <Button variant="secondary" className="h-12 w-full rounded-xl" onClick={async () => {

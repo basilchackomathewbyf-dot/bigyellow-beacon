@@ -1,0 +1,99 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Edge Server (Port 8000)",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/server/edge/.venv/bin/python",
+      "module": "uvicorn",
+      "cwd": "${workspaceFolder}/server/edge",
+      "justMyCode": false,
+      "args": [
+        "main:app",
+        "--reload",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "pythonArgs": ["-Xfrozen_modules=off"],
+      "envFile": "${workspaceFolder}/server/edge/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/server/edge",
+        "LOCAL_RUN": "1"
+      }
+    },
+    {
+      "name": "Shore Server (Port 8001)",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/server/shore/.venv/bin/python",
+      "module": "uvicorn",
+      "cwd": "${workspaceFolder}/server/shore",
+      "args": [
+        "main:app",
+        "--reload",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8001"
+      ],
+      "pythonArgs": ["-Xfrozen_modules=off"],
+      "envFile": "${workspaceFolder}/server/shore/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/server/shore",
+        "LOCAL_RUN": "1"
+      },
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Crew App (Port 3000)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run dev -- --port 3000 --strictPort",
+      "cwd": "${workspaceFolder}/client/crew-app",
+      "env": {
+        "VITE_API_BASE_URL": "http://127.0.0.1:8000",
+        "VITE_USE_MOCK": "false"
+      }
+    },
+    {
+      "name": "Beacon Dashboard (Port 3001)",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run dev -- --port 3001 --strictPort",
+      "cwd": "${workspaceFolder}/client/dashboard",
+      "env": {
+        "VITE_API_BASE_URL": "http://127.0.0.1:8001/api/v1",
+        "VITE_USE_MOCK": "false"
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Run Both Servers",
+      "configurations": [
+        "Edge Server (Port 8000)",
+        "Shore Server (Port 8001)"
+      ]
+    },
+    {
+      "name": "Run Both Clients",
+      "configurations": [
+        "Crew App (Port 3000)",
+        "Beacon Dashboard (Port 3001)"
+      ]
+    },
+    {
+      "name": "Run All",
+      "configurations": [
+        "Edge Server (Port 8000)",
+        "Shore Server (Port 8001)",
+        "Crew App (Port 3000)",
+        "Beacon Dashboard (Port 3001)"
+      ]
+    }
+  ]
+}

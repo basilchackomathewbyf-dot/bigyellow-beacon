@@ -1,7 +1,8 @@
 // Anchor, learnings, inbox and sync endpoints.
 import { USE_MOCK } from "../config";
 import { api } from "../client";
-import { ApiError, type AnchorCard, type InboxItem, type Learning, type SyncStatus } from "../types";
+import { crewLanguagesPayload, DEFAULT_CREW_LANGUAGE } from "@/lib/languages";
+import { ApiError, type AnchorCard, type CrewLanguagesResponse, type InboxItem, type Learning, type SyncStatus } from "../types";
 import { getDb } from "../mock/db";
 import { latency, nowIso, todayKey } from "../mock/util";
 
@@ -30,11 +31,20 @@ export async function anchorReact(aid: string, r: { viewed?: boolean; helpful?: 
   });
 }
 
+/* ---------- LANGUAGES ---------- */
+
+// GET /languages
+export async function crewLanguages(): Promise<CrewLanguagesResponse> {
+  if (!USE_MOCK) return api("GET", "/languages");
+  return latency(() => crewLanguagesPayload());
+}
+
 /* ---------- LEARNINGS ---------- */
 
-// GET /learnings
-export async function learnings(): Promise<Learning[]> {
-  if (!USE_MOCK) return api("GET", "/learnings");
+// GET /learnings?lang=
+export async function learnings(lang?: string): Promise<Learning[]> {
+  const langQ = lang && lang !== "en" ? `?lang=${encodeURIComponent(lang)}` : "";
+  if (!USE_MOCK) return api("GET", `/learnings${langQ}`);
   return latency(() => [...getDb().learnings].sort((a, b) =>
     a.priority === b.priority ? b.created_at.localeCompare(a.created_at) : a.priority === "urgent" ? -1 : 1));
 }

@@ -19,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from contract.enums import Role
+from contract.languages import normalize_crew_language
 from contract.uuid7 import uuid7_str
 from contract.models import (
     PairingCodeResponse,
@@ -656,9 +657,9 @@ def update_preferences(
 ):
     device_id = user.get("device_id")
     device = db.query(DeviceModel).filter(DeviceModel.id == device_id).first() if device_id else None
-    new_lang = prefs.language or prefs.preferred_language
+    new_lang = normalize_crew_language(prefs.language or prefs.preferred_language)
     if device:
-        if new_lang:
+        if prefs.language or prefs.preferred_language:
             device.preferred_language = new_lang
         if prefs.notifications_enabled is not None:
             device.notifications_enabled = prefs.notifications_enabled

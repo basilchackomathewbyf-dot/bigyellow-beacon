@@ -442,7 +442,7 @@ async def structure_draft(
             native_source = transcribed
 
     if not text and draft.get("photos"):
-        # Photo-only draft: describe hazard with local vision model (gemma3:4b)
+        # Photo-only draft: describe hazard via Gemini (or local Ollama vision per EDGE_VISION_BACKEND)
         photo_bytes_list: List[bytes] = []
         for p in draft["photos"]:
             photo_path = UPLOADS_DIR / p.get("filename", "")

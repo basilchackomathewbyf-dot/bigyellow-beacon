@@ -20,6 +20,8 @@ from contract.models import to_utc_iso
 from db_models import LearningModel, DailyAnchorCardModel
 from db import get_db
 from auth import get_current_edge_user
+from contract.languages import crew_languages_payload
+from services.learning_locale import localize_learning
 
 router = APIRouter(tags=["Learnings & Daily Anchor"])
 
@@ -102,8 +104,17 @@ def format_learning(l: Any) -> Dict[str, Any]:
     }
 
 
+@router.get("/languages")
+def list_crew_languages(
+    user: Dict[str, Any] = Depends(get_current_edge_user),
+):
+    """Languages available fleet-wide for crew UI and localized learnings."""
+    return crew_languages_payload()
+
+
 @router.get("/learnings")
-def list_learnings(
+async def list_learnings(
+    lang: Optional[str] = Query(None, description="Crew language code (e.g. en, hi)"),
     user: Dict[str, Any] = Depends(get_current_edge_user),
     db: Session = Depends(get_db),
 ):
@@ -128,8 +139,17 @@ def list_learnings(
             body="Synthetic lines store high kinetic energy under load. Always verify fairlead alignment.",
             status=LearningStatus.PUBLISHED.value,
         )
-        return [format_learning(seed_l1), format_learning(seed_l2)]
-    return [format_learning(l) for l in learnings]
+        formatted = [format_learning(seed_l1), format_learning(seed_l2)]
+    else:
+        formatted = [format_learning(l) for l in learnings]
+
+    if not lang or lang.strip().lower() in ("en", "english"):
+        return formatted
+
+    localized = []
+    for item in formatted:
+        localized.append(await localize_learning(item, lang))
+    return localized
 
 
 @router.get("/learnings/{learning_id}/media/{media_id}")

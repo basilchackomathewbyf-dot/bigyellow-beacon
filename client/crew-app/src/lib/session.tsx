@@ -5,6 +5,7 @@ import type { User } from "@/api/types";
 import { restoreMockSession, me } from "@/api/endpoints/auth";
 import { setAuthToken } from "@/api/client";
 import i18n from "@/i18n";
+import { normalizeCrewLanguage } from "@/lib/languages";
 
 interface Session { user: User | null; ready: boolean; signIn: (u: User, token: string) => void; signOut: () => void; update: (u: User) => void }
 // Keep one context instance across hot reloads so a re-evaluated module doesn't orphan the provider.
@@ -33,7 +34,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         restoreMockSession(u);
         setAuthToken(token);
         setUser(u);
-        void i18n.changeLanguage(u.language);
+        void i18n.changeLanguage(normalizeCrewLanguage(u.language));
 
         // Actively verify and hydrate from GET /api/v1/me
         me()
@@ -41,7 +42,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             setUser(freshUser);
             localStorage.setItem(KEY, JSON.stringify({ user: freshUser, token }));
             if (freshUser.language && freshUser.language !== u.language) {
-              void i18n.changeLanguage(freshUser.language);
+              void i18n.changeLanguage(normalizeCrewLanguage(freshUser.language));
             }
           })
           .catch((err: unknown) => {
@@ -60,7 +61,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(KEY, JSON.stringify({ user: u, token }));
     setAuthToken(token);
     setUser(u);
-    void i18n.changeLanguage(u.language);
+    void i18n.changeLanguage(normalizeCrewLanguage(u.language));
   }, []);
   const update = useCallback((u: User) => {
     const raw = localStorage.getItem(KEY);

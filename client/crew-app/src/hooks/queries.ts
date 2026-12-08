@@ -1,11 +1,13 @@
 // TanStack Query hooks. Components use only these — never mock data directly.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import * as reports from "@/api/endpoints/reports";
 import * as master from "@/api/endpoints/master";
 import * as checkins from "@/api/endpoints/checkins";
 import * as content from "@/api/endpoints/content";
 import * as auth from "@/api/endpoints/auth";
-import type { CheckinStartInput, DraftInput, OnboardStatus, ReportFields, Language } from "@/api/types";
+import type { CheckinStartInput, DraftInput, OnboardStatus, ReportFields } from "@/api/types";
+import { normalizeCrewLanguage, type CrewLanguageCode } from "@/lib/languages";
 import { sendOrQueue } from "@/lib/outbox";
 
 export const qk = {
@@ -22,6 +24,7 @@ export const qk = {
   anchorToday: ["anchor", "today"] as const,
   anchorList: (saved?: boolean) => ["anchor", "list", !!saved] as const,
   learnings: ["learnings"] as const,
+  crewLanguages: ["crew", "languages"] as const,
   inbox: ["inbox"] as const,
   sync: ["sync"] as const,
 };
@@ -116,7 +119,17 @@ export function useAnchorReact() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: (v: { id: string; r: { helpful?: boolean; saved?: boolean; viewed?: boolean } }) => sendOrQueue("anchor_react", v), onSuccess: () => qc.invalidateQueries({ queryKey: ["anchor"] }) });
 }
-export const useLearnings = () => useQuery({ queryKey: qk.learnings, queryFn: content.learnings });
+export const useCrewLanguages = () =>
+  useQuery({ queryKey: qk.crewLanguages, queryFn: content.crewLanguages, staleTime: 60 * 60_000 });
+
+export const useLearnings = () => {
+  const { i18n } = useTranslation();
+  const lang = normalizeCrewLanguage(i18n.language);
+  return useQuery({
+    queryKey: [...qk.learnings, lang] as const,
+    queryFn: () => content.learnings(lang),
+  });
+};
 export function useLearningAck() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: (v: { id: string; body: { opened?: boolean; acked?: boolean; check_answer?: number } }) => sendOrQueue("learning_ack", v), onSuccess: () => qc.invalidateQueries({ queryKey: qk.learnings }) });
@@ -125,5 +138,5 @@ export const useInbox = () => useQuery({ queryKey: qk.inbox, queryFn: content.in
 export function useInboxRead() { const qc = useQueryClient(); return useMutation({ mutationFn: content.inboxRead, onSuccess: () => qc.invalidateQueries({ queryKey: qk.inbox }) }); }
 export const useSyncStatus = () => useQuery({ queryKey: qk.sync, queryFn: content.syncStatus, refetchInterval: 15_000, retry: false });
 export function useSyncNow() { const qc = useQueryClient(); return useMutation({ mutationFn: content.syncNow, onSuccess: () => qc.invalidateQueries() }); }
-export const useUpdatePrefs = () => useMutation({ mutationFn: (p: { language?: Language }) => auth.updatePreferences(p) });
+export const useUpdatePrefs = () => useMutation({ mutationFn: (p: { language?: CrewLanguageCode }) => auth.updatePreferences(p) });
 export const useTranscribe = () => useMutation({ mutationFn: (v: { id: string; audio: Blob }) => checkins.transcribeTurn(v.id, v.audio) });

@@ -1,14 +1,14 @@
 """
 Edge AI Gateway.
 
-EDGE_AI_BACKEND selects the model:
-- "ollama"  -> local Gemma through Ollama, the current shipboard path
-- "gemini"  -> the same prompts through the Gemini API (demo)
-- "vertex"  -> Gemini on Vertex AI
-- "auto"    -> Gemma first, then Gemini
+BEACON_PLANE is the top-level switch (see config.py):
+- edge   -> local Gemma via Ollama for structuring, chat, vision, embeddings
+- gemini -> Gemini API for all of the above (no Ollama)
+- vertex -> Vertex AI for all of the above (no Ollama)
 
-Duplicate search stays on embeddinggemma when Gemma is selected, and on
-keyword overlap when the backend is Gemini or Vertex.
+EDGE_AI_BACKEND / EDGE_VISION_BACKEND are derived from BEACON_PLANE; on the
+edge plane you can override with env vars. Duplicate search uses embeddinggemma
+on the edge plane and keyword overlap on gemini/vertex.
 """
 
 import re
@@ -33,6 +33,8 @@ from config import (
     EDGE_AI_BACKEND,
     GEMINI_API_KEY,
     GEMINI_MODEL,
+    GEMINI_VISION_MODEL,
+    EDGE_VISION_BACKEND,
     GOOGLE_CLOUD_PROJECT,
     GOOGLE_CLOUD_LOCATION,
     OLLAMA_HOST,
@@ -145,12 +147,14 @@ class AIGateway:
             return ""
 
     # ------------------------------------------------------------------
-    # Vision: describe hazard photos with gemma3:4b
+    # Vision: describe hazard photos (Gemini or local Ollama vision model)
     # ------------------------------------------------------------------
     async def describe_hazard_photos(self, photo_bytes_list: List[bytes]) -> Optional[str]:
         """
-        Uses the local vision model to describe hazard photos when the draft
-        has no text and no audio. Returns None if the model is unavailable.
+        Describes hazard photos when the draft has no text and no audio.
+        Uses GEMINI_VISION_MODEL when the vision backend is gemini/vertex (or inherit
+        with EDGE_AI_BACKEND=gemini/vertex), else OLLAMA_VISION_MODEL locally.
+        Returns None if no vision backend is available.
         """
         if not photo_bytes_list:
             return None
@@ -167,6 +171,8 @@ class AIGateway:
             json_mode=False,
             images=photo_bytes_list[:3],
             ollama_model=OLLAMA_VISION_MODEL,
+            backend_chain=self._vision_backend_chain(),
+            gemini_model=GEMINI_VISION_MODEL,
         )
         if raw:
             logger.info("Photo description produced by %s", model_label)
@@ -363,6 +369,20 @@ class AIGateway:
             return ["cloud"]
         return ["ollama", "cloud"]
 
+    def _vision_backend_chain(self) -> List[str]:
+        """Backend order for multimodal photo description."""
+        mode = EDGE_VISION_BACKEND
+        if mode in ("", "inherit"):
+            return self._backend_chain()
+        if mode == "ollama":
+            return ["ollama"]
+        if mode in ("gemini", "vertex", "cloud"):
+            return ["cloud"]
+        if mode == "auto":
+            return ["ollama", "cloud"]
+        logger.warning("Unknown EDGE_VISION_BACKEND=%s; using inherit", mode)
+        return self._backend_chain()
+
     def _cloud_configured(self) -> bool:
         return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
 
@@ -383,9 +403,9 @@ class AIGateway:
                 self._gemini_client = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
         return self._gemini_client
 
-    def _cloud_label(self) -> str:
+    def _cloud_label(self, model: Optional[str] = None) -> str:
         prefix = "vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/"
-        return prefix + GEMINI_MODEL
+        return prefix + (model or GEMINI_MODEL)
 
     async def _generate(
         self,
@@ -394,9 +414,13 @@ class AIGateway:
         json_mode: bool = False,
         images: Optional[List[bytes]] = None,
         ollama_model: Optional[str] = None,
+        backend_chain: Optional[List[str]] = None,
+        gemini_model: Optional[str] = None,
     ):
         """Returns (text, model_label). Either value is None when that backend did not answer."""
-        for backend in self._backend_chain():
+        chain = backend_chain if backend_chain is not None else self._backend_chain()
+        cloud_model = gemini_model or GEMINI_MODEL
+        for backend in chain:
             if backend == "ollama":
                 images_b64 = None
                 if images:
@@ -414,9 +438,14 @@ class AIGateway:
                     logger.warning("Gemini selected but no GEMINI_API_KEY or GOOGLE_CLOUD_PROJECT is set")
                     continue
                 raw = await asyncio.to_thread(
-                    self._call_gemini, prompt, temperature, json_mode, images
+                    self._call_gemini,
+                    prompt,
+                    temperature,
+                    json_mode,
+                    images,
+                    cloud_model,
                 )
-                label = self._cloud_label()
+                label = self._cloud_label(cloud_model)
             if raw:
                 return raw, label
         return None, None
@@ -427,6 +456,7 @@ class AIGateway:
         temperature: float,
         json_mode: bool,
         images: Optional[List[bytes]],
+        model: Optional[str] = None,
     ) -> Optional[str]:
         try:
             from google.genai import types
@@ -441,7 +471,7 @@ class AIGateway:
                 config_kwargs["response_mime_type"] = "application/json"
             config = types.GenerateContentConfig(**config_kwargs)
             response = client.models.generate_content(
-                model=GEMINI_MODEL,
+                model=model or GEMINI_MODEL,
                 contents=parts,
                 config=config,
             )
@@ -449,6 +479,48 @@ class AIGateway:
             return text or None
         except Exception as e:
             logger.warning("Gemini call failed: %s", e)
+            return None
+
+    async def translate_learning(
+        self,
+        learning: Dict[str, Any],
+        target_lang: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Translate learning card text for crew locale (Gemini/Ollama per BEACON_PLANE)."""
+        cq = learning.get("check_question") or {}
+        source = {
+            "title": learning.get("title", ""),
+            "context": learning.get("context", ""),
+            "situation": learning.get("situation", ""),
+            "do_points": learning.get("do_points", []),
+            "dont_points": learning.get("dont_points", []),
+            "check_question": {
+                "q": cq.get("q", ""),
+                "options": cq.get("options", []),
+                "answer_index": cq.get("answer_index", 0),
+            },
+        }
+        prompt = (
+            "You translate shipboard safety microlearnings for multilingual crew.\n"
+            f"Target language code: {target_lang}\n"
+            "Write in the correct native script (e.g. Devanagari for hi).\n"
+            "Preserve meaning; do not add names or crew identifiers.\n"
+            "Keep check_question.answer_index exactly the same integer.\n"
+            "Return ONLY JSON with keys: title, context, situation, do_points, dont_points, check_question.\n\n"
+            f"Source JSON:\n{json.dumps(source, ensure_ascii=False)}"
+        )
+        raw, _ = await self._generate(prompt, temperature=0.1, json_mode=True)
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                return None
+            idx = int(parsed.get("check_question", {}).get("answer_index", source["check_question"]["answer_index"]))
+            parsed.setdefault("check_question", {})["answer_index"] = idx
+            return parsed
+        except (json.JSONDecodeError, TypeError, ValueError) as e:
+            logger.warning("Learning translation JSON invalid: %s", e)
             return None
 
     # ------------------------------------------------------------------

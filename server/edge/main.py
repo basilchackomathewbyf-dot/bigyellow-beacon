@@ -17,6 +17,7 @@ from config import (
     DEBUG,
     VESSEL_ID,
     ROOT_PATH,
+    BEACON_PLANE,
     EDGE_AI_BACKEND,
     GEMINI_MODEL,
     OLLAMA_STRUCTURE_MODEL,
@@ -41,7 +42,7 @@ from services.sync_worker import sync_worker
 async def lifespan(app: FastAPI):
     init_edge_db()
     print("================================================================")
-    print(f"⚓ BigYellow Beacon Edge Server Running for Vessel: {VESSEL_ID}")
+    print(f"⚓ BigYellow Beacon Edge Server Running for Vessel: {VESSEL_ID} (plane={BEACON_PLANE}, ai={EDGE_AI_BACKEND})")
     print(f"📡 Local Port: http://{HOST}:{PORT}")
     print(f"📄 Swagger UI: http://{HOST}:{PORT}{ROOT_PATH}/docs")
     print("================================================================")
@@ -187,7 +188,7 @@ def _ai_status():
 def edge_health():
     return {
         "status": "online",
-        "plane": "edge",
+        "plane": BEACON_PLANE,
         "vessel_id": VESSEL_ID,
         "engine": "FastAPI + SQLite/Postgres (SQLAlchemy 2)",
         "ai": _ai_status(),

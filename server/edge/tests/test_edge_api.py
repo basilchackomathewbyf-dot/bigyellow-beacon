@@ -323,3 +323,24 @@ def test_learnings_and_daily_anchor():
     )
     assert res_learnings.status_code == 200
     assert isinstance(res_learnings.json(), list)
+
+    res_langs = client.get(
+        "/languages",
+        headers={"Authorization": f"Bearer {crew_token}"},
+    )
+    assert res_langs.status_code == 200
+    lang_body = res_langs.json()
+    assert len(lang_body["languages"]) >= 100
+    assert lang_body["pinned"] == ["en", "hi", "tl", "uk", "id"]
+    lang_codes = {row["code"] for row in lang_body["languages"]}
+    assert "hi" in lang_codes and "ja" in lang_codes
+
+    res_hi = client.get(
+        "/learnings?lang=hi",
+        headers={"Authorization": f"Bearer {crew_token}"},
+    )
+    assert res_hi.status_code == 200
+    hi_cards = res_hi.json()
+    assert len(hi_cards) >= 1
+    assert hi_cards[0].get("content_language") == "hi"
+    assert any("\u0900" <= ch <= "\u097f" for ch in hi_cards[0].get("title", ""))

@@ -133,6 +133,46 @@ def test_gemini_duplicate_search_skips_embeddings(monkeypatch):
     assert result["matched_ticket_id"] == "t1"
 
 
+def test_gemini_describes_photos_without_ollama(monkeypatch):
+    gateway = _gemini_gateway(monkeypatch)
+    monkeypatch.setattr(gw, "GEMINI_VISION_MODEL", "gemini-2.5-flash")
+
+    async def ollama_called(*args, **kwargs):
+        raise AssertionError("Ollama should not run for photos when EDGE_AI_BACKEND=gemini")
+
+    def gemini_vision(*args, **kwargs):
+        images = kwargs.get("images") or (args[3] if len(args) > 3 else None)
+        assert images and len(images) == 1
+        return "Corroded handrail on the main deck walkway with loose securing bolts."
+
+    monkeypatch.setattr(gateway, "_call_ollama", ollama_called)
+    monkeypatch.setattr(gateway, "_call_gemini", gemini_vision)
+
+    desc = asyncio.run(gateway.describe_hazard_photos([b"\x89PNG\r\n\x1a\n"]))
+    assert "handrail" in desc.lower()
+
+
+def test_vision_backend_gemini_while_structure_stays_ollama(monkeypatch):
+    monkeypatch.setattr(gw, "EDGE_AI_BACKEND", "ollama")
+    monkeypatch.setattr(gw, "EDGE_VISION_BACKEND", "gemini")
+    monkeypatch.setattr(gw, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(gw, "GEMINI_VISION_MODEL", "gemini-2.5-flash")
+    gateway = gw.AIGateway()
+
+    async def ollama_called(*args, **kwargs):
+        raise AssertionError("Ollama vision should be skipped when EDGE_VISION_BACKEND=gemini")
+
+    monkeypatch.setattr(gateway, "_call_ollama", ollama_called)
+    monkeypatch.setattr(
+        gateway,
+        "_call_gemini",
+        lambda *args, **kwargs: "Oil stain under hydraulic hose in engine room.",
+    )
+
+    desc = asyncio.run(gateway.describe_hazard_photos([b"fake-jpeg"]))
+    assert desc.startswith("Oil stain")
+
+
 def test_master_brief_uses_selected_backend(monkeypatch):
     gateway = _gemini_gateway(monkeypatch)
     monkeypatch.setattr(

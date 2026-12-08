@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { Check, Pin } from "lucide-react";
 import { useLearnings } from "@/hooks/queries";
 import { ListSkeleton, PageHeader, Chip } from "@/components/beacon/bits";
+import { LanguageSelect } from "@/components/beacon/LanguageSelect";
 import { getLearningImageUrl, getFallbackImageForLearning } from "@/lib/learning-media";
 
 export const Route = createFileRoute("/_app/learn/")({
@@ -10,10 +12,14 @@ export const Route = createFileRoute("/_app/learn/")({
 });
 
 function Learn() {
+  const { t } = useTranslation();
   const q = useLearnings();
   return (
     <div>
-      <PageHeader title="Learn" subtitle="Two minutes. Lessons from real ships." />
+      <PageHeader title={t("learn.title")} subtitle={t("learn.subtitle")} />
+      <div className="surface mb-6 p-4">
+        <LanguageSelect />
+      </div>
       {q.isLoading ? <ListSkeleton /> : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {q.data?.map((l) => {
@@ -35,8 +41,8 @@ function Learn() {
                     className="h-36 w-full object-cover transition duration-500 group-hover:scale-105"
                   />
                   <div className="absolute left-3 top-3 flex gap-1.5">
-                    {l.priority === "urgent" && <Chip tone="warn" className="bg-card"><Pin className="size-3" />Urgent</Chip>}
-                    {l.acked && <Chip tone="sea" className="bg-card"><Check className="size-3" />Done</Chip>}
+                    {l.priority === "urgent" && <Chip tone="warn" className="bg-card"><Pin className="size-3" />{t("learn.urgent")}</Chip>}
+                    {l.acked && <Chip tone="sea" className="bg-card"><Check className="size-3" />{t("learn.done")}</Chip>}
                   </div>
                 </div>
                 <div className="min-h-0 flex-1 p-4">
