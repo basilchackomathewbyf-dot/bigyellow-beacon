@@ -20,8 +20,10 @@ from contract.models import to_utc_iso
 from db_models import LearningModel, DailyAnchorCardModel
 from db import get_db
 from auth import get_current_edge_user
-from contract.languages import crew_languages_payload
+from contract.languages import crew_languages_payload, normalize_crew_language
 from services.learning_locale import localize_learning
+from services.learning_speech import synthesize_learning_wav
+from services.ai_gateway import ai_gateway
 
 router = APIRouter(tags=["Learnings & Daily Anchor"])
 
@@ -104,21 +106,7 @@ def format_learning(l: Any) -> Dict[str, Any]:
     }
 
 
-@router.get("/languages")
-def list_crew_languages(
-    user: Dict[str, Any] = Depends(get_current_edge_user),
-):
-    """Languages available fleet-wide for crew UI and localized learnings."""
-    return crew_languages_payload()
-
-
-@router.get("/learnings")
-async def list_learnings(
-    lang: Optional[str] = Query(None, description="Crew language code (e.g. en, hi)"),
-    user: Dict[str, Any] = Depends(get_current_edge_user),
-    db: Session = Depends(get_db),
-):
-    """Retrieve published safety learnings sent from shore."""
+def _published_learnings_formatted(db: Session) -> List[Dict[str, Any]]:
     learnings = (
         db.query(LearningModel)
         .filter(LearningModel.status == LearningStatus.PUBLISHED.value)
@@ -139,9 +127,41 @@ async def list_learnings(
             body="Synthetic lines store high kinetic energy under load. Always verify fairlead alignment.",
             status=LearningStatus.PUBLISHED.value,
         )
-        formatted = [format_learning(seed_l1), format_learning(seed_l2)]
-    else:
-        formatted = [format_learning(l) for l in learnings]
+        return [format_learning(seed_l1), format_learning(seed_l2)]
+    return [format_learning(l) for l in learnings]
+
+
+async def _formatted_learning_by_id(
+    learning_id: str,
+    lang: Optional[str],
+    db: Session,
+) -> Dict[str, Any]:
+    formatted = _published_learnings_formatted(db)
+    match = next((x for x in formatted if str(x.get("id")) == learning_id), None)
+    if not match:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error": "Learning not found"})
+    target_lang = normalize_crew_language(lang)
+    if lang and target_lang != "en":
+        return await localize_learning(match, target_lang)
+    return match
+
+
+@router.get("/languages")
+def list_crew_languages(
+    user: Dict[str, Any] = Depends(get_current_edge_user),
+):
+    """Languages available fleet-wide for crew UI and localized learnings."""
+    return crew_languages_payload()
+
+
+@router.get("/learnings")
+async def list_learnings(
+    lang: Optional[str] = Query(None, description="Crew language code (e.g. en, hi)"),
+    user: Dict[str, Any] = Depends(get_current_edge_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve published safety learnings sent from shore."""
+    formatted = _published_learnings_formatted(db)
 
     if not lang or lang.strip().lower() in ("en", "english"):
         return formatted
@@ -150,6 +170,39 @@ async def list_learnings(
     for item in formatted:
         localized.append(await localize_learning(item, lang))
     return localized
+
+
+@router.get("/learnings/{learning_id}/speech")
+async def learning_speech(
+    learning_id: str,
+    lang: Optional[str] = Query(None, description="Crew language code"),
+    mode: str = Query("full", pattern="^(full|summary)$"),
+    user: Dict[str, Any] = Depends(get_current_edge_user),
+    db: Session = Depends(get_db),
+):
+    """Gemini TTS WAV for a localized learning (read-aloud)."""
+    if not ai_gateway._cloud_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "Text-to-speech requires Gemini API or Vertex AI", "code": "tts_unavailable"},
+        )
+    item = await _formatted_learning_by_id(learning_id, lang, db)
+    target_lang = normalize_crew_language(lang)
+    wav_bytes, model_label = await synthesize_learning_wav(
+        learning_id, item, target_lang, mode=mode
+    )
+    if not wav_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "Could not synthesize speech", "code": "tts_failed"},
+        )
+    headers = {
+        "Cache-Control": "private, max-age=3600",
+        "X-AI-Generated": "true",
+    }
+    if model_label:
+        headers["X-AI-Model"] = model_label
+    return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
 
 
 @router.get("/learnings/{learning_id}/media/{media_id}")

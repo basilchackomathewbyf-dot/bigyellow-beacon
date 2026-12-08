@@ -1,6 +1,6 @@
 // Anchor, learnings, inbox and sync endpoints.
 import { USE_MOCK } from "../config";
-import { api } from "../client";
+import { api, apiBlob } from "../client";
 import { crewLanguagesPayload, DEFAULT_CREW_LANGUAGE } from "@/lib/languages";
 import { ApiError, type AnchorCard, type CrewLanguagesResponse, type InboxItem, type Learning, type SyncStatus } from "../types";
 import { getDb } from "../mock/db";
@@ -47,6 +47,17 @@ export async function learnings(lang?: string): Promise<Learning[]> {
   if (!USE_MOCK) return api("GET", `/learnings${langQ}`);
   return latency(() => [...getDb().learnings].sort((a, b) =>
     a.priority === b.priority ? b.created_at.localeCompare(a.created_at) : a.priority === "urgent" ? -1 : 1));
+}
+
+// GET /learnings/{id}/speech?lang=&mode=
+export async function learningSpeech(
+  learningId: string,
+  lang: string,
+  mode: "full" | "summary" = "full",
+): Promise<Blob> {
+  if (USE_MOCK) throw new ApiError(503, "TTS not available in mock mode");
+  const q = new URLSearchParams({ lang, mode });
+  return apiBlob(`/learnings/${encodeURIComponent(learningId)}/speech?${q}`);
 }
 
 // POST /learnings/{id}/ack

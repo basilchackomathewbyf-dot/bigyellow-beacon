@@ -29,6 +29,10 @@ const en = {
     another: "Report another",
     original: "Original text",
     answer: "Your answer",
+    discardTitle: "Discard this report?",
+    discardDescription: "Anything you've entered will be lost. Nothing will be sent.",
+    discardConfirm: "Discard",
+    discardKeep: "Keep editing",
   },
   learn: {
     title: "Learn",
@@ -51,6 +55,10 @@ const en = {
     noLanguageMatch: "No language found.",
     fleetLanguages: "Fleet languages",
     allLanguages: "All languages",
+    readAloud: "Listen",
+    stopReading: "Stop",
+    speechUnavailable: "Read aloud isn't available in this browser.",
+    speechFailed: "Couldn't play audio. Try again.",
   },
   common: { back: "Back", cancel: "Cancel", send: "Send", tryAgain: "Try again", signOut: "Sign out", language: "Language", anonymous: "Anonymous" },
 };

@@ -67,3 +67,33 @@ export async function api<T>(
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/** GET binary response (e.g. learning TTS WAV). */
+export async function apiBlob(path: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(buildUrl(path), { method: "GET", headers });
+  } catch {
+    throw new ApiError(0, "Ship server unreachable");
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let message = text;
+    try {
+      const parsed = JSON.parse(text) as { error?: string; detail?: unknown };
+      message =
+        parsed.error ||
+        (typeof parsed.detail === "string"
+          ? parsed.detail
+          : parsed.detail && typeof parsed.detail === "object" && "error" in (parsed.detail as object)
+            ? String((parsed.detail as { error?: string }).error)
+            : text);
+    } catch {
+      /* keep text */
+    }
+    throw new ApiError(res.status, message);
+  }
+  return res.blob();
+}

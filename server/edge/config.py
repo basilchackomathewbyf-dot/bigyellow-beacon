@@ -59,6 +59,10 @@ GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "") or GEMINI_MODEL
 GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 
+# Gemini text-to-speech (read-aloud for localized learnings)
+GOOGLE_TTS_MODEL_ID = os.getenv("GOOGLE_TTS_MODEL_ID", "gemini-2.5-flash-preview-tts")
+GOOGLE_TTS_VOICE = os.getenv("GOOGLE_TTS_VOICE", "Kore")
+
 
 def _resolve_edge_ai_backend() -> str:
     explicit = (os.getenv("EDGE_AI_BACKEND") or "").strip().lower()

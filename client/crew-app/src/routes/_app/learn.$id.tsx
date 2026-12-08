@@ -9,6 +9,7 @@ import { ListSkeleton } from "@/components/beacon/bits";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getLearningImageUrl, getFallbackImageForLearning } from "@/lib/learning-media";
+import { LearningReadAloudButton } from "@/components/beacon/LearningReadAloudButton";
 
 export const Route = createFileRoute("/_app/learn/$id")({
   head: () => ({ meta: [{ title: "Lesson — Beacon" }, { name: "description", content: "A short safety lesson." }, { property: "og:title", content: "Lesson — Beacon" }, { property: "og:description", content: "A short safety lesson." }] }),
@@ -72,7 +73,10 @@ function Lesson() {
           />
         )}
       </div>
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{l.title}</h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{l.title}</h1>
+        <LearningReadAloudButton learning={l} mode="full" className="shrink-0" />
+      </div>
       <div className="space-y-3 text-foreground/80"><p>{l.context}</p><p>{l.situation}</p></div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-2xl bg-secondary-soft p-5"><p className="mb-3 text-sm font-semibold text-secondary">{t("learn.do")}</p><ul className="space-y-2">{l.do_points.map((d) => <li key={d} className="flex gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-secondary" />{d}</li>)}</ul></div>

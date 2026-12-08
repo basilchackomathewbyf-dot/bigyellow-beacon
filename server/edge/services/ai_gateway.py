@@ -14,6 +14,8 @@ on the edge plane and keyword overlap on gemini/vertex.
 import re
 import math
 import os
+import io
+import wave
 import asyncio
 import tempfile
 import json
@@ -37,6 +39,8 @@ from config import (
     EDGE_VISION_BACKEND,
     GOOGLE_CLOUD_PROJECT,
     GOOGLE_CLOUD_LOCATION,
+    GOOGLE_TTS_MODEL_ID,
+    GOOGLE_TTS_VOICE,
     OLLAMA_HOST,
     OLLAMA_STRUCTURE_MODEL,
     OLLAMA_CHAT_MODEL,
@@ -391,7 +395,7 @@ class AIGateway:
             from google import genai
             from google.genai import types
 
-            http_options = types.HttpOptions(timeout=20_000)
+            http_options = types.HttpOptions(timeout=90_000)
             if GOOGLE_CLOUD_PROJECT:
                 self._gemini_client = genai.Client(
                     vertexai=True,
@@ -480,6 +484,136 @@ class AIGateway:
         except Exception as e:
             logger.warning("Gemini call failed: %s", e)
             return None
+
+    @staticmethod
+    def _pcm_sample_rate(mime_type: Optional[str]) -> int:
+        if not mime_type:
+            return 24000
+        match = re.search(r"rate=(\d+)", mime_type, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        return 24000
+
+    @staticmethod
+    def _pcm_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm)
+        return buf.getvalue()
+
+    @staticmethod
+    def _concat_wav_segments(segments: List[bytes]) -> bytes:
+        if not segments:
+            return b""
+        if len(segments) == 1:
+            return segments[0]
+        params = None
+        frames = []
+        for seg in segments:
+            with wave.open(io.BytesIO(seg), "rb") as wf:
+                if params is None:
+                    params = wf.getparams()
+                elif wf.getparams()[:3] != params[:3]:
+                    raise ValueError("WAV parameter mismatch")
+                frames.append(wf.readframes(wf.getnframes()))
+        out = io.BytesIO()
+        with wave.open(out, "wb") as wf:
+            wf.setparams(params)
+            for frame in frames:
+                wf.writeframes(frame)
+        return out.getvalue()
+
+    def _call_gemini_tts(self, text: str, language_code: Optional[str]) -> Optional[bytes]:
+        try:
+            from google.genai import types
+
+            client = self._client()
+            lang = (language_code or "en").strip()
+            prompt = (
+                "Read the following maritime safety microlearning aloud in a clear, calm, "
+                "natural voice suitable for ship crew training."
+            )
+            if lang.lower() not in ("en", "english"):
+                prompt += f" Use language code {lang}. Do not translate — read the text as written."
+            prompt += f'\n\n"""{text}"""'
+
+            config = types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=GOOGLE_TTS_VOICE,
+                        )
+                    )
+                ),
+            )
+            response = client.models.generate_content(
+                model=GOOGLE_TTS_MODEL_ID,
+                contents=prompt,
+                config=config,
+            )
+            if not response.candidates:
+                return None
+            parts = response.candidates[0].content.parts
+            if not parts:
+                return None
+            inline = parts[0].inline_data
+            if not inline or not inline.data:
+                return None
+            mime = (inline.mime_type or "audio/L16;rate=24000").lower()
+            if mime.startswith("audio/wav") or mime.startswith("audio/x-wav"):
+                return bytes(inline.data)
+            rate = self._pcm_sample_rate(mime)
+            return self._pcm_to_wav(bytes(inline.data), rate)
+        except Exception as e:
+            logger.warning("Gemini TTS failed (%s): %s", GOOGLE_TTS_MODEL_ID, e)
+            return None
+
+    async def synthesize_speech(
+        self,
+        text: str,
+        language_code: Optional[str] = None,
+        max_chunk_chars: int = 2800,
+    ) -> Optional[bytes]:
+        """Returns WAV bytes via Gemini TTS, or None when cloud is unavailable."""
+        cleaned = (text or "").strip()
+        if not cleaned or not self._cloud_configured():
+            return None
+
+        chunks: List[str] = []
+        if len(cleaned) <= max_chunk_chars:
+            chunks = [cleaned]
+        else:
+            start = 0
+            while start < len(cleaned):
+                end = min(start + max_chunk_chars, len(cleaned))
+                if end < len(cleaned):
+                    break_at = cleaned.rfind(". ", start, end)
+                    if break_at < start + 400:
+                        break_at = cleaned.rfind(" ", start, end)
+                    if break_at > start:
+                        end = break_at + 1
+                chunks.append(cleaned[start:end].strip())
+                start = end
+
+        wav_segments: List[bytes] = []
+        for chunk in chunks:
+            if not chunk:
+                continue
+            wav = await asyncio.to_thread(self._call_gemini_tts, chunk, language_code)
+            if not wav:
+                return None
+            wav_segments.append(wav)
+        if not wav_segments:
+            return None
+        try:
+            return self._concat_wav_segments(wav_segments)
+        except ValueError as e:
+            logger.warning("WAV concat failed: %s", e)
+            return wav_segments[0]
 
     async def translate_learning(
         self,

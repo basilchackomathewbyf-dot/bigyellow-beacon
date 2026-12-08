@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { ArrowRight, ArrowUp, Check, ChevronDown, Loader2, Mic, PartyPopper, ShieldCheck, Sparkles, Square, Trash2, X } from "lucide-react";
@@ -18,6 +18,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_app/report")({
@@ -50,6 +61,7 @@ const bubble = "rounded-3xl rounded-tl-md bg-card px-4 py-3 text-[15px] shadow-s
 
 function Report() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [phase, setPhase] = useState<Phase>("compose");
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<Blob[]>([]);
@@ -83,6 +95,8 @@ function Report() {
   const [sending, setSending] = useState(false);
 
   const hasInput = !!audio || photos.length > 0 || text.trim().length > 0;
+  const hasProgress =
+    phase !== "compose" || hasInput || !!draftId || !!sentText || mic.recording;
   const question = phase === "review" ? structure?.clarifying_question : undefined;
   const step = phase === "compose" ? 0 : phase === "thinking" || phase === "review" ? 1 : 2;
 
@@ -154,9 +168,25 @@ function Report() {
       setSending(false);
     }
   };
-  const restart = () => {
-    setPhase("compose"); setText(""); setPhotos([]); setAudio(null); mic.discard(); setSentText("");
-    setStructure(null); setFields(null); setAnswers([]); setShare(false); setTicket(null);
+  const resetReport = () => {
+    if (mic.recording) mic.stop();
+    setPhase("compose");
+    setText("");
+    setPhotos([]);
+    setAudio(null);
+    mic.discard();
+    setSentText("");
+    setDraftId("");
+    setStructure(null);
+    setFields(null);
+    setAnswers([]);
+    setShare(false);
+    setTicket(null);
+  };
+  const restart = () => resetReport();
+  const discardAndLeave = () => {
+    resetReport();
+    void navigate({ to: "/home" });
   };
   const set = <K extends keyof ReportFields>(k: K, v: ReportFields[K]) => setFields((f) => ({ ...f!, [k]: v }));
 
@@ -189,7 +219,32 @@ function Report() {
       <header className="mb-5">
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-coral-soft px-3 py-1 text-xs font-bold text-coral">Near-miss</span>
-          <div className="ml-auto flex w-36 gap-1" aria-label={`Step ${step + 1} of 3`}>
+          {phase !== "done" && (
+            hasProgress ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="ghost" size="sm" className="ml-auto h-8 rounded-full px-3 text-xs font-semibold text-muted-foreground">
+                    {t("common.cancel")}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{t("report.discardTitle")}</AlertDialogTitle>
+                    <AlertDialogDescription>{t("report.discardDescription")}</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("report.discardKeep")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={discardAndLeave}>{t("report.discardConfirm")}</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Button variant="ghost" size="sm" className="ml-auto h-8 rounded-full px-3 text-xs font-semibold text-muted-foreground" onClick={discardAndLeave}>
+                {t("common.cancel")}
+              </Button>
+            )
+          )}
+          <div className={cn("flex w-36 gap-1", phase === "done" && "ml-auto")} aria-label={`Step ${step + 1} of 3`}>
             {["Capture", "Review", "Send"].map((s, i) => <span key={s} title={s} className={cn("h-1.5 flex-1 rounded-full transition-colors", i <= step ? "bg-sunrise" : "bg-border")} />)}
           </div>
         </div>

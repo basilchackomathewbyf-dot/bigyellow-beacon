@@ -344,3 +344,32 @@ def test_learnings_and_daily_anchor():
     assert len(hi_cards) >= 1
     assert hi_cards[0].get("content_language") == "hi"
     assert any("\u0900" <= ch <= "\u097f" for ch in hi_cards[0].get("title", ""))
+
+
+def test_learning_speech_endpoint(monkeypatch):
+    crew_token = create_edge_session_token(
+        crew_id="CREW-AB-003",
+        role=Role.CREW,
+        vessel_id="MV-PACIFIC-STAR",
+    )
+    import services.ai_gateway as gw
+
+    fake_wav = (
+        b"RIFF$\x08\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00"
+        b"\x00}\x00\x00\x02\x00\x10\x00data\x00\x08\x00\x00" + (b"\x00" * 2048)
+    )
+
+    async def _fake_synth(*_args, **_kwargs):
+        return fake_wav
+
+    monkeypatch.setattr(gw.ai_gateway, "_cloud_configured", lambda: True)
+    monkeypatch.setattr(gw.ai_gateway, "synthesize_speech", _fake_synth)
+
+    res = client.get(
+        "/learnings/l1/speech?lang=en&mode=summary",
+        headers={"Authorization": f"Bearer {crew_token}"},
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("audio/wav")
+    assert res.content[:4] == b"RIFF"
+    assert res.headers.get("x-ai-model", "").startswith("gemini/")

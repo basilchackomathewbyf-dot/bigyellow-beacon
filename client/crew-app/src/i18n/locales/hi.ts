@@ -31,6 +31,10 @@ const hi: Dict = {
     another: "एक और रिपोर्ट",
     original: "मूल पाठ",
     answer: "आपका उत्तर",
+    discardTitle: "यह रिपोर्ट रद्द करें?",
+    discardDescription: "आपने जो भी भरा है वह खो जाएगा। कुछ नहीं भेजा जाएगा।",
+    discardConfirm: "रद्द करें",
+    discardKeep: "संपादन जारी रखें",
   },
   learn: {
     title: "सीखें",
@@ -53,6 +57,10 @@ const hi: Dict = {
     noLanguageMatch: "कोई भाषा नहीं मिली।",
     fleetLanguages: "बेड़े की भाषाएँ",
     allLanguages: "सभी भाषाएँ",
+    readAloud: "सुनें",
+    stopReading: "रोकें",
+    speechUnavailable: "इस ब्राउज़र में बोलकर सुनना उपलब्ध नहीं है।",
+    speechFailed: "ऑडियो नहीं चला। फिर कोशिश करें।",
   },
   common: { back: "वापस", cancel: "रद्द करें", send: "भेजें", tryAgain: "फिर कोशिश करें", signOut: "साइन आउट", language: "भाषा", anonymous: "गुमनाम" },
 };
