@@ -205,6 +205,17 @@ class SyncWorker:
                     headers=headers,
                 )
                 if res.status_code != 200:
+                    # #region agent log
+                    from agent_debug_log import agent_debug_log
+
+                    agent_debug_log(
+                        "sync_worker.py:_pull_changes",
+                        "shore pull rejected",
+                        {"status": res.status_code, "body": res.text[:200]},
+                        hypothesis_id="H2",
+                        run_id="post-fix",
+                    )
+                    # #endregion
                     return {"error": f"Shore pull returned {res.status_code}"}
 
                 data = res.json()
@@ -272,6 +283,22 @@ class SyncWorker:
 
                     elif change_type == PullChangeType.LEARNING_PUBLISHED.value:
                         l_id = payload.get("id")
+                        sync_extra = payload.get("extra") if isinstance(payload.get("extra"), dict) else {}
+                        # #region agent log
+                        from agent_debug_log import agent_debug_log
+
+                        agent_debug_log(
+                            "sync_worker.py:LEARNING_PUBLISHED",
+                            "applying learning.published pull change",
+                            {
+                                "learning_id": l_id,
+                                "cursor": ch.get("cursor"),
+                                "title_len": len(str(payload.get("title") or "")),
+                                "has_extra": bool(sync_extra),
+                            },
+                            hypothesis_id="H2",
+                        )
+                        # #endregion
                         learn = db.query(LearningModel).filter(LearningModel.id == l_id).first()
                         if not learn:
                             learn = LearningModel(
@@ -281,6 +308,7 @@ class SyncWorker:
                                 body=payload.get("body", ""),
                                 status=LearningStatus.PUBLISHED.value,
                                 media=payload.get("media", []),
+                                target_vessel_ids=sync_extra,
                                 origin="shore",
                                 version=payload.get("version", 1),
                             )
@@ -291,6 +319,12 @@ class SyncWorker:
                             learn.body = payload.get("body", learn.body)
                             learn.status = LearningStatus.PUBLISHED.value
                             learn.media = payload.get("media", learn.media)
+                            existing_extra = (
+                                dict(learn.target_vessel_ids)
+                                if isinstance(learn.target_vessel_ids, dict)
+                                else {}
+                            )
+                            learn.target_vessel_ids = {**existing_extra, **sync_extra}
                         db.commit()
                         sse_manager.broadcast_event(
                             SSEEvent.LEARNING_NEW,
@@ -325,8 +359,36 @@ class SyncWorker:
                             vessel_id=VESSEL_ID,
                         )
 
+                # #region agent log
+                from agent_debug_log import agent_debug_log
+
+                learning_pulls = sum(
+                    1 for c in changes if c.get("change_type") == PullChangeType.LEARNING_PUBLISHED.value
+                )
+                agent_debug_log(
+                    "sync_worker.py:_pull_changes",
+                    "pull cycle complete",
+                    {
+                        "pulled_count": len(changes),
+                        "learning_published_events": learning_pulls,
+                        "last_cursor": self.last_cursor,
+                        "next_cursor": data.get("next_cursor"),
+                    },
+                    hypothesis_id="H2",
+                )
+                # #endregion
                 return {"pulled_count": len(changes), "next_cursor": data.get("next_cursor")}
         except Exception as e:
+            # #region agent log
+            from agent_debug_log import agent_debug_log
+
+            agent_debug_log(
+                "sync_worker.py:_pull_changes",
+                "pull failed",
+                {"error": str(e)},
+                hypothesis_id="H2",
+            )
+            # #endregion
             return {"error": f"Pull failed: {str(e)}"}
 
     async def run_forever(self):

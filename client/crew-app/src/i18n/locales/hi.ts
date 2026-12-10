@@ -61,6 +61,11 @@ const hi: Dict = {
     stopReading: "रोकें",
     speechUnavailable: "इस ब्राउज़र में बोलकर सुनना उपलब्ध नहीं है।",
     speechFailed: "ऑडियो नहीं चला। फिर कोशिश करें।",
+    precedentsTitle: "जब यह गलत हो जाता है",
+    precedentLesson: "सबक",
+    precedentReadMore: "पूरी रिपोर्ट पढ़ें",
+    industryNewsTitle: "उद्योग समाचार में",
+    industryNewsRead: "लेख पढ़ें",
   },
   common: { back: "वापस", cancel: "रद्द करें", send: "भेजें", tryAgain: "फिर कोशिश करें", signOut: "साइन आउट", language: "भाषा", anonymous: "गुमनाम" },
 };

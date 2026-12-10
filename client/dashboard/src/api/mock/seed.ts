@@ -224,10 +224,42 @@ export function seedMessages(tickets: Ticket[], now: number): Message[] {
 }
 
 export function seedLearnings(now: number): Learning[] {
+  const precedent_incidents = [
+    {
+      source: CORPUS[0].source,
+      report_code: "MAIB-09/2021",
+      title: CORPUS[0].title,
+      year: 2021,
+      location: "Container ship · Deck machinery",
+      what_happened: CORPUS[0].why_relevant,
+      lesson: "Stop the crane and isolate before touching a weeping hose.",
+      url: CORPUS[0].url,
+    },
+    {
+      source: CORPUS[1].source,
+      report_code: "MAIB-18/2019",
+      title: CORPUS[1].title,
+      year: 2019,
+      location: "Bulk carrier · Mooring deck",
+      what_happened: CORPUS[1].why_relevant,
+      lesson: "Stay out of the snap-back zone; retire worn lines.",
+      url: CORPUS[1].url,
+    },
+  ];
   const base = {
     tags: { tool: "Hydraulic crane", area: "Main deck", situation: "Cargo ops" },
     rank_filter: "all" as const,
     ai_drafted_fields: [],
+    precedent_incidents,
+    industry_news: [
+      {
+        title: "PSC campaign highlights hydraulic leaks on deck machinery",
+        summary: "Inspectors are recording oily walkways and weeping hoses as recurring findings during concentrated inspections.",
+        source_name: "Maritime Executive",
+        url: "https://maritime-executive.com",
+        origin: "curated-fallback" as const,
+      },
+    ],
     check_question: { q: "A hose fitting is weeping during ops. What do you do first?", options: ["Keep lifting and monitor", "Stop the crane and report", "Wipe it and continue"], answer_index: 1 },
     do_points: ["Stop the crane at first sign of a leak", "Place drip tray and absorbent", "Report to OOW immediately"],
     dont_points: ["Don't keep lifting 'to finish the hatch'", "Don't touch a pressurised hose", "Don't walk through oil on deck"],

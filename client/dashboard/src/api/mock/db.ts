@@ -342,6 +342,29 @@ export const mock = {
           area: t?.location_on_board,
           situation: "Routine work",
         },
+        precedent_incidents: [
+          {
+            source: "MAIB",
+            report_code: "MAIB-09/2021",
+            title: "Hydraulic hose failure on deck crane during cargo operations",
+            year: 2021,
+            location: "Bulk carrier · Crane machinery",
+            what_happened: "Weeping fitting progressed to burst hose under load; crew continued ops before isolating.",
+            lesson: "Stop work and isolate pressurised systems at the first sign of leakage.",
+            url: "https://www.gov.uk/maib-reports",
+          },
+        ],
+        industry_news: ticketId
+          ? [
+              {
+                title: "Industry focus on mooring and hydraulic safety during Q4 inspections",
+                summary: "Fleet managers report tighter PSC attention to deck leaks and mooring line condition.",
+                source_name: "Fleet safety bulletin",
+                url: "https://maritime-executive.com",
+                origin: "curated-fallback" as const,
+              },
+            ]
+          : [],
         ai_drafted_fields: [
           "title",
           "context",
@@ -350,6 +373,8 @@ export const mock = {
           "dont_points",
           "check_question",
           "tags",
+          "precedent_incidents",
+          ...(ticketId ? (["industry_news"] as const) : []),
         ],
       };
     });

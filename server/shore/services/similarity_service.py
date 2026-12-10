@@ -137,6 +137,7 @@ def _corpus_result(item: AccidentCorpusModel, score: float, method: str) -> Dict
         "report_code": item.report_code,
         "title": item.title,
         "year": item.year,
+        "vessel_type": item.vessel_type,
         "hazard_domain": item.hazard_domain,
         "precursor_pattern": item.precursor_pattern,
         "casualty_outcome": item.casualty_outcome,
@@ -144,6 +145,56 @@ def _corpus_result(item: AccidentCorpusModel, score: float, method: str) -> Dict
         "similarity_score": round(score, 3),
         "method": method,
     }
+
+
+def corpus_report_url(source: str, report_code: str) -> str:
+    """Public investigation report landing page (not a deep link — corpus is reference only)."""
+    _ = report_code
+    s = (source or "").upper()
+    if s == "MAIB":
+        return "https://www.gov.uk/maib-reports"
+    if s == "USCG":
+        return "https://www.dco.uscg.mil/Mariners/Marine-Casualty-Reports/"
+    if s == "IMO":
+        return "https://www.imo.org/en/OurWork/HumanElement/Pages/Accidents.aspx"
+    if s == "BEA-MER":
+        return "https://www.bea-mer.eu/en/"
+    return "https://www.gov.uk/maib-reports"
+
+
+def find_corpus_precedents_for_learning(
+    db: Session,
+    query_text: str,
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Rank accident-corpus records for a microlearning topic; shape for crew cards (no crew PII)."""
+    if not (query_text or "").strip():
+        return []
+    raw = find_similar_precedents(db, query_text.strip(), limit=max(limit, 5) + 5)
+    corpus_hits = [r for r in raw if r.get("type") == "accident_corpus"][:limit]
+    precedents: List[Dict[str, Any]] = []
+    for r in corpus_hits:
+        vessel = (r.get("vessel_type") or "").strip()
+        domain = (r.get("hazard_domain") or "").strip()
+        location = " · ".join(x for x in (vessel, domain) if x) or "At sea"
+        precursor = (r.get("precursor_pattern") or "").strip()
+        outcome = (r.get("casualty_outcome") or "").strip()
+        what = f"{precursor} {outcome}".strip()
+        if len(what) > 360:
+            what = what[:357] + "..."
+        precedents.append(
+            {
+                "source": r.get("source"),
+                "report_code": r.get("report_code"),
+                "title": r.get("title"),
+                "year": r.get("year"),
+                "location": location,
+                "what_happened": what,
+                "lesson": (r.get("key_safety_action") or "").strip(),
+                "url": corpus_report_url(str(r.get("source") or ""), str(r.get("report_code") or "")),
+            }
+        )
+    return precedents
 
 
 def _ticket_result(t: TicketModel, score: float, method: str) -> Dict[str, Any]:

@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { Learning } from "@/api/types";
 import { normalizeCrewLanguage } from "@/lib/languages";
-import * as content from "@/api/endpoints/content";
+import { getLearningSpeech } from "@/lib/learning-speech-cache";
 import {
   buildLessonSpeechChunks,
   canUseSpeechSynthesis,
@@ -41,7 +41,7 @@ export function useLessonReadAloud() {
       setLessonSpeakingId(learning.id);
       try {
         try {
-          const wav = await content.learningSpeech(learning.id, lang, mode);
+          const wav = await getLearningSpeech(learning.id, lang, mode);
           await playGeminiAudioBlob(wav);
         } catch {
           if (!canUseSpeechSynthesis()) throw new Error("speech_unavailable");

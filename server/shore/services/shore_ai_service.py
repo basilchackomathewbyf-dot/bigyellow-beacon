@@ -274,6 +274,7 @@ def generate_learning_draft(
     topic: Optional[str],
     incident_context: str,
     key_safety_action: str,
+    industry_news: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Drafts a concise 1-page maritime micro-learning.
@@ -288,18 +289,33 @@ def generate_learning_draft(
             "suggested_topics": ["string", "string", "string"],
         }
     )
+    news_block = ""
+    if industry_news:
+        lines = []
+        for n in industry_news[:2]:
+            src = n.get("source_name") or "Maritime news"
+            headline = n.get("title") or ""
+            summary = (n.get("summary") or "")[:180]
+            lines.append(f"- [{src}] {headline}: {summary}")
+        if lines:
+            news_block = f"""
+Ship-relevant industry headlines (shown separately to crew as 1–2 line cards — do not copy verbatim):
+{chr(10).join(lines)}
+If useful, weave at most one short sentence in the body tying the lesson to current fleet focus. Do not add a news section in the body.
+"""
+
     prompt = f"""
 You are the BigYellow Beacon fleet safety campaign writer. Draft a concise 1-page maritime
 micro-learning for seafarers, written in plain English suitable for a multinational crew.
 
 Topic: {topic or 'derive a suitable topic from the incident context'}
-Incident Context (anonymized): {incident_context}
+Incident Context (anonymized fleet near-miss): {incident_context}
 Key Safety Action: {key_safety_action}
-
+{news_block}
 Requirements:
 - Title: short and action-oriented.
 - Summary: one sentence stating the mandatory safety behaviour.
-- Body: 3 short paragraphs (what happened pattern, why it matters, what to do), max 200 words.
+- Body: 3 short paragraphs (what happened pattern, why it matters including industry context if provided, what to do), max 220 words.
 - suggested_topics: 3 related topic tags.
 - Never include crew names, ranks, vessel names, or personal identifiers.
 
@@ -316,12 +332,18 @@ Return ONLY valid JSON matching this schema exactly:
         return result
 
     logger.info("All AI backends unavailable for learning draft; using deterministic fallback")
+    industry_note = ""
+    if industry_news:
+        n0 = industry_news[0]
+        industry_note = (
+            f"\n\nFleet focus: {n0.get('title', '')} — {((n0.get('summary') or '')[:120])}"
+        )
     return {
         "title": topic or "Hydraulic Line Pre-Operation Lockout Protocol",
         "summary": "Mandatory isolation of deck crane hydraulic manifolds prior to maintenance.",
         "body": (
             f"Based on precedent incidents involving pressurized fluid injection: {incident_context}\n"
-            f"Key Action: {key_safety_action}"
+            f"Key Action: {key_safety_action}{industry_note}"
         ),
         "suggested_topics": ["Hydraulics", "Lockout/Tagout", "Deck Safety"],
         "model": "deterministic-fallback",

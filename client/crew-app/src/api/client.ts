@@ -53,9 +53,43 @@ export async function api<T>(
   try {
     res = await fetch(buildUrl(path), { method, headers, body: payload });
   } catch {
+  // #region agent log
+  if (path.includes("learnings") && typeof fetch !== "undefined") {
+    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
+      body: JSON.stringify({
+        sessionId: "c88c5d",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "client.ts:api",
+        message: "crew API network error",
+        data: { path, method },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
     throw new ApiError(0, "Ship server unreachable");
   }
   if (!res.ok) {
+  // #region agent log
+  if (path.includes("learnings") && typeof fetch !== "undefined") {
+    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
+      body: JSON.stringify({
+        sessionId: "c88c5d",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "client.ts:api",
+        message: "crew API error",
+        data: { path, method, status: res.status },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
     const text = await res.text();
     let message = text;
     try {

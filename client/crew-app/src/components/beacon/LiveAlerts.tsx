@@ -39,7 +39,7 @@ export function LiveAlerts() {
   useEffect(() => {
     const inv = () => qc.invalidateQueries();
     const offs = [
-      events.on("ticket.updated", inv), events.on("message.new", inv), events.on("learning.new", inv), events.on("inbox.new", inv),
+      events.on("ticket.updated", inv), events.on("message.new", inv), events.on("learning.new", inv), events.on("sync.status", inv), events.on("inbox.new", inv),
       events.on("ticket.new", (t) => {
         inv();
         if (!isMaster) return;

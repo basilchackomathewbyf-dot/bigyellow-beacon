@@ -1,11 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Loader2, Rocket, Save, Siren, Sparkles, Undo2 } from "lucide-react";
+import { ChevronDown, ExternalLink, Loader2, Rocket, Save, Siren, Sparkles, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type { Learning, LearningInput, VesselType } from "@/api/types";
 import { useDraftLearning, usePublishLearning, useRetractLearning, useSaveLearning, useVessels } from "@/hooks/use-content";
 import { useTicket } from "@/hooks/use-tickets";
+import { buildLearningImageSearchQuery } from "@/lib/learning-image-search";
 import { SHIP_BUDGET_BYTES, audienceCount, estimateDeliveryBytes } from "@/lib/rules";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,8 @@ const empty = (ticketId?: string, vesselId?: string): LearningInput => ({
   rank_filter: "all",
   priority: "normal",
   ai_drafted_fields: [],
+  precedent_incidents: [],
+  industry_news: [],
 });
 
 function toInput(l: Learning): LearningInput {
@@ -85,11 +88,19 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
   const effectiveInput = (): LearningInput => ({
     ...form,
     audience: form.audience.mode === "same_vessel" ? { mode: "same_vessel", vessel_ids: vesselId ? [vesselId] : form.audience.vessel_ids } : form.audience,
+    media: form.media.map(({ preview_url: _preview, ...item }) => item),
   });
 
   const runDraft = () =>
     draft.mutate(sourceTicketId, {
-      onSuccess: (d) => setForm((f) => ({ ...f, ...d, tags: { ...f.tags, ...d.tags } })),
+      onSuccess: (d) =>
+        setForm((f) => ({
+          ...f,
+          ...d,
+          tags: { ...f.tags, ...d.tags },
+          precedent_incidents: d.precedent_incidents ?? f.precedent_incidents,
+          industry_news: d.industry_news ?? f.industry_news,
+        })),
     });
 
   const doSave = async () => {
@@ -109,6 +120,10 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
   };
 
   const filteredVessels = useMemo(() => vessels.filter((v) => typeFilter === "all" || v.type === typeFilter), [vessels, typeFilter]);
+  const imageSearchQuery = useMemo(
+    () => buildLearningImageSearchQuery(form),
+    [form.title, form.context, form.situation, form.tags],
+  );
 
   return (
     <div>
@@ -227,11 +242,84 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
             </div>
           </Card>
 
-          <Card n={2} title={t("learn.media")}>
-            <MediaUploader value={form.media} onChange={(m) => set("media", m)} ticketPhotos={ticket?.photos ?? []} />
+          <Card n={2} title={t("learn.precedents")}>
+            <p className="mb-3 text-sm text-muted-foreground">{t("learn.precedentsHint")}</p>
+            {form.precedent_incidents.length === 0 ? (
+              <p className="text-sm text-muted-foreground">—</p>
+            ) : (
+              <ul className="space-y-3">
+                {form.precedent_incidents.map((inc, i) => (
+                  <li key={`${inc.report_code}-${i}`} className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {inc.source} {inc.report_code}
+                        {inc.year ? ` · ${inc.year}` : ""}
+                      </span>
+                      <AiMark field="precedent_incidents" />
+                    </div>
+                    <p className="mt-1 font-semibold leading-snug">{inc.title}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{inc.location}</p>
+                    <p className="mt-2 text-muted-foreground">{inc.what_happened}</p>
+                    <p className="mt-2">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("learn.precedentLesson")}: </span>
+                      {inc.lesson}
+                    </p>
+                    <a
+                      href={inc.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                    >
+                      {t("learn.precedentReadMore")}
+                      <ExternalLink className="size-3.5" aria-hidden />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
 
-          <Card n={3} title={t("learn.audienceLabel")}>
+          {(sourceTicketId || form.industry_news.length > 0) && (
+            <Card n={3} title={t("learn.industryNews")}>
+              <p className="mb-3 text-sm text-muted-foreground">{t("learn.industryNewsHint")}</p>
+              {form.industry_news.length === 0 ? (
+                <p className="text-sm text-muted-foreground">—</p>
+              ) : (
+                <ul className="space-y-3">
+                  {form.industry_news.map((item, i) => (
+                    <li key={`${item.url}-${i}`} className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-muted-foreground">{item.source_name}</span>
+                        <AiMark field="industry_news" />
+                      </div>
+                      <p className="mt-1 font-semibold leading-snug">{item.title}</p>
+                      <p className="mt-2 text-muted-foreground">{item.summary}</p>
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                      >
+                        {t("learn.industryNewsRead")}
+                        <ExternalLink className="size-3.5" aria-hidden />
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          <Card n={sourceTicketId || form.industry_news.length > 0 ? 4 : 3} title={t("learn.media")}>
+            <MediaUploader
+              value={form.media}
+              onChange={(m) => set("media", m)}
+              ticketPhotos={ticket?.photos ?? []}
+              imageSearchQuery={imageSearchQuery}
+            />
+          </Card>
+
+          <Card n={sourceTicketId || form.industry_news.length > 0 ? 5 : 4} title={t("learn.audienceLabel")}>
             <div className="grid gap-2 md:grid-cols-3">
               {(["same_vessel", "selected", "all"] as const).map((m) => (
                 <button
@@ -285,7 +373,7 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
             </div>
           </Card>
 
-          <Card n={4} title={t("learn.priorityLabel")}>
+          <Card n={sourceTicketId || form.industry_news.length > 0 ? 6 : 5} title={t("learn.priorityLabel")}>
             <div className="grid gap-2 md:grid-cols-2">
               {(["normal", "urgent"] as const).map((p) => (
                 <button

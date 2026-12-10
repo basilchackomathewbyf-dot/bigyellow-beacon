@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Film, ImagePlus, Info, Star, Trash2, UploadCloud } from "lucide-react";
+import { ExternalLink, Film, ImagePlus, Info, Star, Trash2, UploadCloud } from "lucide-react";
+import { googleImagesSearchUrl } from "@/lib/learning-image-search";
+import { mediaUrl } from "@/api/config";
 import type { MediaItem } from "@/api/types";
 import { useUploadLearningMedia } from "@/hooks/use-content";
 import { SHIP_BUDGET_BYTES, canAddMedia, classifyFile, estimateDeliveryBytes } from "@/lib/rules";
@@ -27,10 +29,13 @@ export function MediaUploader({
   value,
   onChange,
   ticketPhotos,
+  imageSearchQuery,
 }: {
   value: MediaItem[];
   onChange: (m: MediaItem[]) => void;
   ticketPhotos: string[];
+  /** Lesson title/tags — used for “Find images on Google”. */
+  imageSearchQuery?: string;
 }) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
@@ -59,7 +64,7 @@ export function MediaUploader({
       if (res.note === "gif_to_video") newNotes.push(t("learn.gifNote"));
       try {
         const item = await upload.mutateAsync({ file: f, meta: { kind: res.kind, bytes: f.size, duration_s: duration, primary: list.length === 0 } });
-        list = [...list, item];
+        list = [...list, { ...item, preview_url: URL.createObjectURL(f) }];
       } catch {
         toast.error(t("common.error"));
       }
@@ -76,6 +81,8 @@ export function MediaUploader({
     onChange([...value, { id: `tp${Date.now()}`, kind: "image", url, bytes: 400_000, primary: value.length === 0 }]);
   };
   const remove = (id: string) => {
+    const preview = value.find((m) => m.id === id)?.preview_url;
+    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
     const rest = value.filter((m) => m.id !== id);
     if (rest.length && !rest.some((m) => m.primary)) rest[0] = { ...rest[0], primary: true };
     onChange(rest);
@@ -108,6 +115,20 @@ export function MediaUploader({
         <input ref={input} type="file" hidden multiple disabled={upload.isPending} accept="image/jpeg,image/png,image/webp,image/gif,video/*" onChange={(e) => { handle(e.target.files); e.target.value = ""; }} />
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        <a
+          href={googleImagesSearchUrl(imageSearchQuery ?? "")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+        >
+          {t("learn.googleImages")}
+          <ExternalLink className="size-3.5" aria-hidden />
+        </a>
+        {" — "}
+        {t("learn.googleImagesHint")}
+      </p>
+
       {notes.map((n) => (
         <p key={n} className="flex items-center gap-1.5 text-xs text-seaglass-strong"><Info className="size-3.5" aria-hidden />{n}</p>
       ))}
@@ -126,7 +147,13 @@ export function MediaUploader({
         <div className="grid grid-cols-3 gap-2">
           {value.map((m) => (
             <div key={m.id} className={cn("group relative overflow-hidden rounded-lg border", m.primary && "ring-2 ring-primary")}>
-              {m.kind === "image" ? <img src={m.url} alt="" className="aspect-video w-full object-cover" /> : <div className="grid aspect-video place-items-center bg-muted"><Film className="size-6 text-muted-foreground" aria-hidden /></div>}
+              {m.kind === "image" || m.kind === "gif" ? (
+                <img src={m.preview_url ?? mediaUrl(m.url)} alt="" className="aspect-video w-full bg-muted object-cover" />
+              ) : m.preview_url || m.url ? (
+                <video src={m.preview_url ?? mediaUrl(m.url)} className="aspect-video w-full bg-muted object-cover" muted />
+              ) : (
+                <div className="grid aspect-video place-items-center bg-muted"><Film className="size-6 text-muted-foreground" aria-hidden /></div>
+              )}
               <div className="flex items-center justify-between bg-card px-2 py-1 text-[11px] text-muted-foreground">
                 <span>{m.kind}{m.duration_s ? ` · ${m.duration_s.toFixed(1)}s` : ""}</span>
                 <span className="flex gap-1">

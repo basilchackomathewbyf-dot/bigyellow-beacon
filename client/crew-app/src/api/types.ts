@@ -111,11 +111,34 @@ export interface AnchorCard {
   viewed?: boolean;
 }
 
+export interface IndustryNewsItem {
+  title: string;
+  summary: string;
+  source_name: string;
+  url: string;
+  published_at?: string;
+  fetched_at?: string;
+  origin?: string;
+}
+
+export interface PrecedentIncident {
+  source: string;
+  report_code: string;
+  title: string;
+  year?: number;
+  location: string;
+  what_happened: string;
+  lesson: string;
+  url: string;
+}
+
 export interface Learning {
   id: string;
   title: string;
   context: string;
   situation: string;
+  precedent_incidents?: PrecedentIncident[];
+  industry_news?: IndustryNewsItem[];
   do_points: string[];
   dont_points: string[];
   media?: { kind?: "image" | "gif" | "video"; url?: string } | null;

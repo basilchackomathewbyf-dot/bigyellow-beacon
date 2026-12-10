@@ -20,14 +20,39 @@ function Learn() {
   useEffect(() => {
     void getVoicesWhenReady();
   }, []);
+  useEffect(() => {
+    // #region agent log
+    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
+      body: JSON.stringify({
+        sessionId: "c88c5d",
+        runId: "pre-fix",
+        hypothesisId: "H5",
+        location: "learn.index.tsx",
+        message: "learn list query state",
+        data: {
+          isLoading: q.isLoading,
+          isError: q.isError,
+          errorStatus: q.error && typeof q.error === "object" && "status" in q.error ? (q.error as { status?: number }).status : null,
+          count: q.data?.length ?? null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+  }, [q.isLoading, q.isError, q.data, q.error]);
   return (
     <div>
       <PageHeader title={t("learn.title")} subtitle={t("learn.subtitle")} />
       <div className="surface mb-6 p-4">
         <LanguageSelect />
       </div>
-      {q.isLoading ? <ListSkeleton /> : (
+      {q.isLoading ? <ListSkeleton /> : q.isError ? (
+        <p className="text-sm text-destructive">Could not load lessons from the ship server. Check that the edge server is running and try again.</p>
+      ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {(q.data?.length ?? 0) === 0 && <p className="text-sm text-muted-foreground col-span-full">No lessons yet. After shore publishes a microlearning, wait for sync or tap Sync now.</p>}
           {q.data?.map((l) => {
             const imgSrc = getLearningImageUrl(l.media, l.id);
             return (

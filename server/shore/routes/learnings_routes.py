@@ -28,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, s
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from config import MEDIA_DIR
 from contract.enums import Role, LearningStatus, PullChangeType
 from contract.uuid7 import uuid7_str
 from contract.models import to_utc_iso
@@ -41,6 +42,8 @@ from db_models import (
 from db import get_db
 from security import require_shore_role
 from services.shore_ai_service import generate_learning_draft
+from services.similarity_service import find_corpus_precedents_for_learning
+from services.maritime_news_service import pick_news_for_near_miss
 
 router = APIRouter(
     tags=["Shore Learnings & Daily Anchor Management"],
@@ -70,6 +73,8 @@ class LearningCreateRequest(BaseModel):
     rank_filter: Optional[str] = "all"
     ai_drafted_fields: Optional[List[str]] = None
     source_ticket_id: Optional[str] = None
+    precedent_incidents: Optional[List[Dict[str, Any]]] = None
+    industry_news: Optional[List[Dict[str, Any]]] = None
     media: Optional[List[Dict[str, Any]]] = None
 
 
@@ -88,6 +93,8 @@ class LearningPatchRequest(BaseModel):
     rank_filter: Optional[str] = None
     ai_drafted_fields: Optional[List[str]] = None
     source_ticket_id: Optional[str] = None
+    precedent_incidents: Optional[List[Dict[str, Any]]] = None
+    industry_news: Optional[List[Dict[str, Any]]] = None
     media: Optional[List[Dict[str, Any]]] = None
 
 
@@ -195,6 +202,12 @@ def serialize_shore_learning(learning: LearningModel) -> Dict[str, Any]:
     published_at = extra.get("published_at") or (
         learning.updated_at.isoformat() if learning.status == LearningStatus.PUBLISHED.value and learning.updated_at else None
     )
+    precedent_incidents = extra.get("precedent_incidents")
+    if precedent_incidents is None:
+        precedent_incidents = []
+    industry_news = extra.get("industry_news")
+    if industry_news is None:
+        industry_news = []
 
     res = {
         "id": learning.id,
@@ -214,6 +227,8 @@ def serialize_shore_learning(learning: LearningModel) -> Dict[str, Any]:
         "media": learning.media or [],
         "tags": tags,
         "ai_drafted_fields": extra.get("ai_drafted_fields", []),
+        "precedent_incidents": precedent_incidents,
+        "industry_news": industry_news,
         "stats": stats,
         "version": learning.version or 1,
         "created_at": to_utc_iso(learning.created_at),
@@ -310,6 +325,8 @@ def create_shore_learning(req: LearningCreateRequest, db: Session = Depends(get_
         "rank_filter": req.rank_filter or "all",
         "ai_drafted_fields": req.ai_drafted_fields or [],
         "source_ticket_id": req.source_ticket_id,
+        "precedent_incidents": req.precedent_incidents or [],
+        "industry_news": req.industry_news or [],
         "vessel_ids": vessel_ids,
         "stats": {
             "vessels_delivered": len(vessel_ids),
@@ -385,6 +402,10 @@ def update_shore_learning(
         extra["ai_drafted_fields"] = req.ai_drafted_fields
     if req.source_ticket_id is not None:
         extra["source_ticket_id"] = req.source_ticket_id
+    if req.precedent_incidents is not None:
+        extra["precedent_incidents"] = req.precedent_incidents
+    if req.industry_news is not None:
+        extra["industry_news"] = req.industry_news
     if req.media is not None:
         learning.media = req.media
 
@@ -456,10 +477,35 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             "answer_index": 0,
         }
 
+    precedent_query = " ".join(
+        filter(
+            None,
+            [
+                str(topic),
+                incident_context,
+                key_safety_action,
+                (ticket.description or "")[:200] if ticket else "",
+                (ticket.location_on_board or "") if ticket else "",
+            ],
+        )
+    )
+    precedent_incidents = find_corpus_precedents_for_learning(db, precedent_query, limit=3)
+
+    industry_news: List[Dict[str, Any]] = []
+    if ticket:
+        industry_news = pick_news_for_near_miss(
+            topic=str(topic),
+            hazard_type=str(ticket.hazard_type or ""),
+            title=str(ticket.title or ""),
+            description=str(ticket.description or ""),
+            limit=2,
+        )
+
     draft = generate_learning_draft(
         topic=topic,
         incident_context=incident_context,
         key_safety_action=key_safety_action,
+        industry_news=industry_news or None,
     )
 
     title = draft["title"]
@@ -479,8 +525,19 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
         "audience": {"mode": "all", "vessel_ids": []},
         "priority": priority,
         "tags": tags,
+        "precedent_incidents": precedent_incidents,
+        "industry_news": industry_news,
+        "source_ticket_id": req.ticket_id,
         "ai_drafted_fields": [
-            "title", "context", "situation", "do_points", "dont_points", "check_question", "tags"
+            "title",
+            "context",
+            "situation",
+            "do_points",
+            "dont_points",
+            "check_question",
+            "tags",
+            *(["precedent_incidents"] if precedent_incidents else []),
+            *(["industry_news"] if industry_news else []),
         ],
         "vessel_ids": [],
         "stats": {
@@ -507,6 +564,23 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
     db.refresh(learning)
 
     return serialize_shore_learning(learning)
+
+
+def _media_extension(kind: str, content_type: str, filename: Optional[str]) -> str:
+    if kind == "video":
+        return ".mp4"
+    ct = (content_type or "").lower()
+    if "png" in ct:
+        return ".png"
+    if "gif" in ct:
+        return ".gif"
+    if "webp" in ct:
+        return ".webp"
+    if filename and "." in filename:
+        ext = filename.rsplit(".", 1)[-1].lower()
+        if ext in ("jpg", "jpeg", "png", "gif", "webp"):
+            return ".jpg" if ext == "jpeg" else f".{ext}"
+    return ".jpg"
 
 
 @router.post("/learnings/{learning_id}/media", status_code=status.HTTP_201_CREATED)
@@ -544,7 +618,10 @@ async def upload_learning_media(
     bytes_count = meta_dict.get("bytes") or len(file_bytes) or 1024
     media_id = uuid7_str()
     kind = meta_dict.get("kind") or ("video" if "video" in content_type else "image")
-    url = f"/media/{media_id}.webp" if kind == "image" else f"/media/{media_id}.mp4"
+    ext = _media_extension(kind, content_type, file.filename)
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    (MEDIA_DIR / f"{media_id}{ext}").write_bytes(file_bytes)
+    url = f"/media/{media_id}{ext}"
 
     media_item = {
         "id": media_id,
@@ -556,7 +633,7 @@ async def upload_learning_media(
         # Backwards compatibility
         "media_id": media_id,
         "filename": file.filename,
-        "content_type": "image/webp" if kind == "image" else "video/mp4",
+        "content_type": content_type or ("video/mp4" if kind == "video" else "image/jpeg"),
     }
 
     if learning_id != "pending":
@@ -587,6 +664,21 @@ def publish_learning(learning_id: str, db: Session = Depends(get_db)):
     learning.updated_at = get_utc_now()
 
     # Queue PullChange for edge GET /sync/pull
+    sync_extra = {
+        k: extra[k]
+        for k in (
+            "context",
+            "situation",
+            "do_points",
+            "dont_points",
+            "check_question",
+            "priority",
+            "tags",
+            "precedent_incidents",
+            "industry_news",
+        )
+        if k in extra
+    }
     change = PullCursorModel(
         change_id=uuid7_str(),
         change_type=PullChangeType.LEARNING_PUBLISHED.value,
@@ -599,6 +691,7 @@ def publish_learning(learning_id: str, db: Session = Depends(get_db)):
             "media": learning.media,
             "version": learning.version,
             "published_at": now_iso,
+            "extra": sync_extra,
         },
     )
     db.add(change)

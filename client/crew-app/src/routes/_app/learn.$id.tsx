@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Check, CheckCircle2, Loader2, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ExternalLink, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { mediaUrl } from "@/api/config";
 import { useLearningAck, useLearnings } from "@/hooks/queries";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getLearningImageUrl, getFallbackImageForLearning } from "@/lib/learning-media";
 import { LearningReadAloudButton } from "@/components/beacon/LearningReadAloudButton";
+import { usePrefetchLessonSpeech } from "@/hooks/usePrefetchLessonSpeech";
 
 export const Route = createFileRoute("/_app/learn/$id")({
   head: () => ({ meta: [{ title: "Lesson — Beacon" }, { name: "description", content: "A short safety lesson." }, { property: "og:title", content: "Lesson — Beacon" }, { property: "og:description", content: "A short safety lesson." }] }),
@@ -23,6 +24,7 @@ function Lesson() {
   const ack = useLearningAck();
   const l = q.data?.find((x) => x.id === id);
   const [pick, setPick] = useState<number | null>(null);
+  usePrefetchLessonSpeech(l, "full");
 
   useEffect(() => {
     if (l && !l.acked) {
@@ -78,6 +80,66 @@ function Lesson() {
         <LearningReadAloudButton learning={l} mode="full" className="shrink-0" />
       </div>
       <div className="space-y-3 text-foreground/80"><p>{l.context}</p><p>{l.situation}</p></div>
+      {(l.industry_news?.length ?? 0) > 0 && (
+        <section className="surface space-y-3 p-5" aria-labelledby="industry-news-heading">
+          <h2 id="industry-news-heading" className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("learn.industryNewsTitle")}
+          </h2>
+          <ul className="space-y-3">
+            {l.industry_news!.slice(0, 2).map((item, i) => (
+              <li key={`${item.url}-${i}`} className="rounded-2xl border border-border/80 bg-lavender-soft/40 p-4 text-sm">
+                <p className="text-xs font-semibold text-muted-foreground">{item.source_name}</p>
+                <p className="mt-1 font-semibold leading-snug">{item.title}</p>
+                {item.summary && item.summary !== item.title && (
+                  <p className="mt-1.5 line-clamp-2 text-sm text-foreground/80">{item.summary}</p>
+                )}
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary"
+                >
+                  {t("learn.industryNewsRead")}
+                  <ExternalLink className="size-3.5" aria-hidden />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(l.precedent_incidents?.length ?? 0) > 0 && (
+        <section className="surface space-y-3 p-5" aria-labelledby="precedents-heading">
+          <h2 id="precedents-heading" className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("learn.precedentsTitle")}
+          </h2>
+          <ul className="space-y-3">
+            {l.precedent_incidents!.slice(0, 3).map((inc, i) => (
+              <li key={`${inc.report_code}-${i}`} className="rounded-2xl border border-border/80 bg-muted/40 p-4 text-sm">
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  {inc.source} {inc.report_code}
+                  {inc.year ? ` · ${inc.year}` : ""}
+                </p>
+                <p className="mt-1 font-semibold">{inc.title}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{inc.location}</p>
+                <p className="mt-2 text-foreground/80">{inc.what_happened}</p>
+                <p className="mt-2 text-foreground/90">
+                  <span className="text-xs font-semibold text-muted-foreground">{t("learn.precedentLesson")}: </span>
+                  {inc.lesson}
+                </p>
+                <a
+                  href={inc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary"
+                >
+                  {t("learn.precedentReadMore")}
+                  <ExternalLink className="size-3.5" aria-hidden />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-2xl bg-secondary-soft p-5"><p className="mb-3 text-sm font-semibold text-secondary">{t("learn.do")}</p><ul className="space-y-2">{l.do_points.map((d) => <li key={d} className="flex gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-secondary" />{d}</li>)}</ul></div>
         <div className="rounded-2xl bg-accent p-5"><p className="mb-3 text-sm font-semibold text-accent-foreground">{t("learn.dont")}</p><ul className="space-y-2">{l.dont_points.map((d) => <li key={d} className="flex gap-2 text-sm"><X className="mt-0.5 size-4 shrink-0 text-accent-foreground" />{d}</li>)}</ul></div>

@@ -5,6 +5,7 @@
 envs/*.env
 envs/*.local
 __pycache__/
+server/shore/data/media/
 *.py[cod]
 .venv/
 node_modules/

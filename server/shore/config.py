@@ -69,3 +69,11 @@ ROOT_PATH = os.getenv("ROOT_PATH", os.getenv("SHORE_ROOT_PATH", ""))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "DEBUG" if DEBUG else "INFO").upper()
 LOG_FILE_PATH = os.getenv("LOG_FILE_PATH", str(BASE_DIR / "logs" / "shore_app.log"))
 
+# Learning media files served at /media/{id}.{ext}
+MEDIA_DIR = Path(os.getenv("SHORE_MEDIA_DIR", str(BASE_DIR / "data" / "media")))
+
+# Maritime RSS headlines for ticket-based microlearning (public feeds only)
+MARITIME_NEWS_ENABLED = os.getenv("MARITIME_NEWS_ENABLED", "true").lower() in ("true", "1", "yes")
+# Optional: "Source Name|https://feed.url,Other|https://..."
+MARITIME_NEWS_RSS_URLS = os.getenv("MARITIME_NEWS_RSS_URLS", "")
+

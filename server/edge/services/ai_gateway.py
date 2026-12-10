@@ -41,6 +41,7 @@ from config import (
     GOOGLE_CLOUD_LOCATION,
     GOOGLE_TTS_MODEL_ID,
     GOOGLE_TTS_VOICE,
+    GOOGLE_TTS_VERTEX_LOCATION,
     OLLAMA_HOST,
     OLLAMA_STRUCTURE_MODEL,
     OLLAMA_CHAT_MODEL,
@@ -85,6 +86,7 @@ class AIGateway:
         self.whisper_model = None
         self.last_chat_model = None
         self._gemini_client = None
+        self._gemini_tts_client = None
 
     # ------------------------------------------------------------------
     # Safety rails
@@ -407,6 +409,30 @@ class AIGateway:
                 self._gemini_client = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
         return self._gemini_client
 
+    def _client_for_tts(self):
+        """
+        TTS uses the Generative Language API (speechConfig in generationConfig).
+        Prefer GEMINI_API_KEY even when GOOGLE_CLOUD_PROJECT is set for other LLM calls.
+        """
+        if self._gemini_tts_client is not None:
+            return self._gemini_tts_client
+        from google import genai
+        from google.genai import types
+
+        http_options = types.HttpOptions(timeout=90_000)
+        if GEMINI_API_KEY:
+            self._gemini_tts_client = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
+            return self._gemini_tts_client
+        if GOOGLE_CLOUD_PROJECT:
+            self._gemini_tts_client = genai.Client(
+                vertexai=True,
+                project=GOOGLE_CLOUD_PROJECT,
+                location=GOOGLE_TTS_VERTEX_LOCATION,
+                http_options=http_options,
+            )
+            return self._gemini_tts_client
+        return None
+
     def _cloud_label(self, model: Optional[str] = None) -> str:
         prefix = "vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/"
         return prefix + (model or GEMINI_MODEL)
@@ -526,19 +552,83 @@ class AIGateway:
                 wf.writeframes(frame)
         return out.getvalue()
 
+    @staticmethod
+    def _build_tts_prompt(text: str, language_code: Optional[str]) -> str:
+        lang = (language_code or "en").strip()
+        prompt = (
+            "Read the following maritime safety microlearning aloud in a clear, calm, "
+            "natural voice suitable for ship crew training."
+        )
+        if lang.lower() not in ("en", "english"):
+            prompt += f" Use language code {lang}. Do not translate — read the text as written."
+        prompt += f'\n\n"""{text}"""'
+        return prompt
+
+    def _wav_from_inline_audio(self, raw: bytes, mime_type: Optional[str]) -> bytes:
+        mime = (mime_type or "audio/L16;rate=24000").lower()
+        if mime.startswith("audio/wav") or mime.startswith("audio/x-wav"):
+            return raw
+        return self._pcm_to_wav(raw, self._pcm_sample_rate(mime))
+
+    def _call_gemini_tts_rest(self, prompt: str) -> Optional[bytes]:
+        """Direct v1beta generateContent (API key) — matches Gemini speech-generation docs."""
+        if not GEMINI_API_KEY:
+            return None
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GOOGLE_TTS_MODEL_ID}:generateContent"
+        )
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": GOOGLE_TTS_VOICE},
+                    },
+                },
+            },
+        }
+        try:
+            with httpx.Client(timeout=90.0) as http:
+                res = http.post(url, params={"key": GEMINI_API_KEY}, json=body)
+            if res.status_code != 200:
+                logger.warning(
+                    "Gemini TTS REST failed (%s): %s %s",
+                    GOOGLE_TTS_MODEL_ID,
+                    res.status_code,
+                    res.text[:500],
+                )
+                return None
+            payload = res.json()
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                return None
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            if not parts:
+                return None
+            inline = parts[0].get("inlineData") or parts[0].get("inline_data") or {}
+            data_b64 = inline.get("data")
+            if not data_b64:
+                return None
+            raw = base64.b64decode(data_b64)
+            return self._wav_from_inline_audio(raw, inline.get("mimeType") or inline.get("mime_type"))
+        except Exception as e:
+            logger.warning("Gemini TTS REST error (%s): %s", GOOGLE_TTS_MODEL_ID, e)
+            return None
+
     def _call_gemini_tts(self, text: str, language_code: Optional[str]) -> Optional[bytes]:
+        prompt = self._build_tts_prompt(text, language_code)
+        if GEMINI_API_KEY:
+            wav = self._call_gemini_tts_rest(prompt)
+            if wav:
+                return wav
         try:
             from google.genai import types
 
-            client = self._client()
-            lang = (language_code or "en").strip()
-            prompt = (
-                "Read the following maritime safety microlearning aloud in a clear, calm, "
-                "natural voice suitable for ship crew training."
-            )
-            if lang.lower() not in ("en", "english"):
-                prompt += f" Use language code {lang}. Do not translate — read the text as written."
-            prompt += f'\n\n"""{text}"""'
+            client = self._client_for_tts()
+            if client is None:
+                return None
 
             config = types.GenerateContentConfig(
                 response_modalities=["AUDIO"],
@@ -563,11 +653,7 @@ class AIGateway:
             inline = parts[0].inline_data
             if not inline or not inline.data:
                 return None
-            mime = (inline.mime_type or "audio/L16;rate=24000").lower()
-            if mime.startswith("audio/wav") or mime.startswith("audio/x-wav"):
-                return bytes(inline.data)
-            rate = self._pcm_sample_rate(mime)
-            return self._pcm_to_wav(bytes(inline.data), rate)
+            return self._wav_from_inline_audio(bytes(inline.data), inline.mime_type)
         except Exception as e:
             logger.warning("Gemini TTS failed (%s): %s", GOOGLE_TTS_MODEL_ID, e)
             return None

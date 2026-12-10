@@ -104,6 +104,60 @@ def test_shore_login():
     assert data["user"]["role"] in ("reviewer", "shore_reviewer")
 
 
+def test_learning_draft_from_ticket_includes_industry_news(monkeypatch):
+    token = get_auth_token(Role.SHORE_ADMIN.value)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def _fake_news(**_kwargs):
+        return [
+            {
+                "title": "Hydraulic maintenance in focus for port state control",
+                "summary": "Inspectors cite deck leaks as a recurring deficiency.",
+                "source_name": "Test Feed",
+                "url": "https://example.com/article",
+                "origin": "rss",
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ]
+
+    monkeypatch.setattr(
+        "routes.learnings_routes.pick_news_for_near_miss",
+        lambda **kwargs: _fake_news(**kwargs),
+    )
+    draft_res = client.post(
+        "/learnings/draft",
+        json={"ticket_id": "TEST-TICK-01"},
+        headers=headers,
+    )
+    assert draft_res.status_code == 200
+    data = draft_res.json()
+    news = data.get("industry_news") or []
+    assert len(news) >= 1
+    assert news[0].get("title")
+    assert data.get("source_ticket_id") == "TEST-TICK-01"
+
+
+def test_learning_draft_includes_corpus_precedents():
+    token = get_auth_token(Role.SHORE_ADMIN.value)
+    headers = {"Authorization": f"Bearer {token}"}
+    draft_res = client.post(
+        "/learnings/draft",
+        json={"topic": "Mooring snap-back line failure on aft deck"},
+        headers=headers,
+    )
+    assert draft_res.status_code == 200
+    data = draft_res.json()
+    precedents = data.get("precedent_incidents") or []
+    assert isinstance(precedents, list)
+    assert 1 <= len(precedents) <= 3
+    first = precedents[0]
+    assert first.get("title")
+    assert first.get("location")
+    assert first.get("what_happened")
+    assert first.get("lesson")
+    assert first.get("url", "").startswith("http")
+
+
 def test_video_longer_than_6s_rejected():
     token = get_auth_token(Role.SHORE_ADMIN.value)
 

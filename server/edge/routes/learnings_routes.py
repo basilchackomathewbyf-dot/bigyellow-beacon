@@ -76,6 +76,11 @@ def format_card(card: Any, is_saved: bool = False, is_helpful: bool = False) -> 
     }
 
 
+def _learning_extra_blob(l: Any) -> Dict[str, Any]:
+    raw = getattr(l, "target_vessel_ids", None)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
 def format_learning(l: Any) -> Dict[str, Any]:
     lid = getattr(l, "id", "l1")
     title = getattr(l, "title", "Hydraulic leaks on deck cranes")
@@ -83,35 +88,63 @@ def format_learning(l: Any) -> Dict[str, Any]:
     body = getattr(l, "body", "A slewing unit seal failed and oil spread across walkway.")
     created_at = getattr(l, "created_at", None)
     created_iso = to_utc_iso(created_at or datetime.now(timezone.utc))
+    extra = _learning_extra_blob(l)
+    media_list = getattr(l, "media", None) or []
+    primary_media = None
+    if isinstance(media_list, list) and media_list:
+        primary = next((m for m in media_list if isinstance(m, dict) and m.get("primary")), media_list[0])
+        if isinstance(primary, dict):
+            kind = primary.get("kind") or ("video" if "video" in str(primary.get("content_type", "")) else "image")
+            primary_media = {"kind": kind, "url": primary.get("url", "")}
+    if not primary_media:
+        primary_media = {
+            "kind": "image",
+            "url": "https://images.unsplash.com/photo-1605745341112-85968b19335b?w=1000&q=60",
+        }
+    cq = extra.get("check_question") if isinstance(extra.get("check_question"), dict) else None
 
     return {
         "id": lid,
         "title": title,
-        "context": summary,
-        "situation": body,
-        "do_points": ["Mark and barricade any leak at once", "Use absorbent, not water", "Report the leak in Beacon"],
-        "dont_points": ["Walk through oil to save time", "Run the crane until it's inspected"],
-        "media": {
-            "kind": "image",
-            "url": "https://images.unsplash.com/photo-1605745341112-85968b19335b?w=1000&q=60",
-        },
-        "check_question": {
+        "context": extra.get("context") or summary,
+        "situation": extra.get("situation") or body,
+        "do_points": extra.get("do_points")
+        or ["Mark and barricade any leak at once", "Use absorbent, not water", "Report the leak in Beacon"],
+        "dont_points": extra.get("dont_points") or ["Walk through oil to save time", "Run the crane until it's inspected"],
+        "precedent_incidents": extra.get("precedent_incidents") or [],
+        "industry_news": extra.get("industry_news") or [],
+        "media": primary_media,
+        "check_question": cq
+        or {
             "q": "What do you do first when you see a hydraulic leak on deck?",
             "options": ["Hose it overboard", "Mark and barricade the area", "Keep working and report later"],
             "answer_index": 1,
         },
-        "priority": "urgent" if "urgent" in (title + summary).lower() else "normal",
+        "priority": extra.get("priority")
+        or ("urgent" if "urgent" in (title + summary).lower() else "normal"),
         "acked": LEARNING_ACKS.get(lid, 0) > 0,
         "created_at": created_iso,
     }
 
 
 def _published_learnings_formatted(db: Session) -> List[Dict[str, Any]]:
-    learnings = (
-        db.query(LearningModel)
-        .filter(LearningModel.status == LearningStatus.PUBLISHED.value)
-        .all()
+    all_rows = db.query(LearningModel).all()
+    learnings = [r for r in all_rows if r.status == LearningStatus.PUBLISHED.value]
+    # #region agent log
+    from agent_debug_log import agent_debug_log
+
+    agent_debug_log(
+        "learnings_routes.py:_published_learnings_formatted",
+        "edge learnings db snapshot",
+        {
+            "total_rows": len(all_rows),
+            "published_count": len(learnings),
+            "statuses": [getattr(r, "status", None) for r in all_rows[:20]],
+            "ids": [getattr(r, "id", None) for r in learnings[:20]],
+        },
+        hypothesis_id="H3",
     )
+    # #endregion
     if not learnings:
         seed_l1 = LearningModel(
             id="l1",
@@ -162,6 +195,16 @@ async def list_learnings(
 ):
     """Retrieve published safety learnings sent from shore."""
     formatted = _published_learnings_formatted(db)
+    # #region agent log
+    from agent_debug_log import agent_debug_log
+
+    agent_debug_log(
+        "learnings_routes.py:list_learnings",
+        "crew learnings API response",
+        {"lang": lang, "returned_count": len(formatted), "ids": [x.get("id") for x in formatted[:20]]},
+        hypothesis_id="H5",
+    )
+    # #endregion
 
     if not lang or lang.strip().lower() in ("en", "english"):
         return formatted

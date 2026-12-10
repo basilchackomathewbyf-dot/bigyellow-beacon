@@ -1,5 +1,5 @@
 // Anchor, learnings, inbox and sync endpoints.
-import { USE_MOCK } from "../config";
+import { API_BASE_URL, USE_MOCK } from "../config";
 import { api, apiBlob } from "../client";
 import { crewLanguagesPayload, DEFAULT_CREW_LANGUAGE } from "@/lib/languages";
 import { ApiError, type AnchorCard, type CrewLanguagesResponse, type InboxItem, type Learning, type SyncStatus } from "../types";
@@ -44,7 +44,46 @@ export async function crewLanguages(): Promise<CrewLanguagesResponse> {
 // GET /learnings?lang=
 export async function learnings(lang?: string): Promise<Learning[]> {
   const langQ = lang && lang !== "en" ? `?lang=${encodeURIComponent(lang)}` : "";
-  if (!USE_MOCK) return api("GET", `/learnings${langQ}`);
+  if (!USE_MOCK) {
+    const rows = await api<Learning[]>("GET", `/learnings${langQ}`);
+    // #region agent log
+    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
+      body: JSON.stringify({
+        sessionId: "c88c5d",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "content.ts:learnings",
+        message: "crew learnings fetch ok",
+        data: {
+          count: rows?.length ?? 0,
+          ids: (rows ?? []).slice(0, 15).map((r) => r.id),
+          useMock: USE_MOCK,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    return rows;
+  }
+  // #region agent log
+  if (typeof fetch !== "undefined") {
+    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
+      body: JSON.stringify({
+        sessionId: "c88c5d",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "content.ts:learnings",
+        message: "crew learnings using mock",
+        data: { useMock: true, apiBase: API_BASE_URL },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
   return latency(() => [...getDb().learnings].sort((a, b) =>
     a.priority === b.priority ? b.created_at.localeCompare(a.created_at) : a.priority === "urgent" ? -1 : 1));
 }

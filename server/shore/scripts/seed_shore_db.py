@@ -93,6 +93,7 @@ def seed_shore_db(db):
         {"id": "MV-OCEAN-TRADER", "name": "MV Ocean Trader", "imo_number": "9615542", "api_key": "vessel-api-key-mv-ocean-trader"},
         {"id": "MV-NORDIC-VALOUR", "name": "MV Nordic Valour", "imo_number": "9720019", "api_key": "vessel-api-key-mv-nordic-valour"},
         {"id": "MV-BALTIC-VOYAGER", "name": "MV Baltic Voyager", "imo_number": "9554321", "api_key": "vessel-api-key-mv-baltic-voyager"},
+        {"id": "BSM_ABC", "name": "MV BSM ABC", "imo_number": "9900001", "api_key": "vessel-api-key-bsm-abc"},
     ]
 
     for v in vessels_data:

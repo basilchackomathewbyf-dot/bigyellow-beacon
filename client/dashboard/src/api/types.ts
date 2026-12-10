@@ -126,6 +126,8 @@ export interface MediaItem {
   id: string;
   kind: MediaKind;
   url: string;
+  /** Session-only object URL so the studio can preview before the shore file is fetched. */
+  preview_url?: string;
   duration_s?: number;
   bytes: number;
   primary?: boolean;
@@ -143,6 +145,27 @@ export interface LearningStats {
   acknowledged: number;
   check_correct: number;
 }
+/** Real-world accident investigation matched from shore precedent corpus (MAIB, USCG, etc.). */
+export interface PrecedentIncident {
+  source: string;
+  report_code: string;
+  title: string;
+  year?: number;
+  location: string;
+  what_happened: string;
+  lesson: string;
+  url: string;
+}
+/** Maritime industry headline used when drafting from a near-miss ticket. */
+export interface IndustryNewsItem {
+  title: string;
+  summary: string;
+  source_name: string;
+  url: string;
+  published_at?: string;
+  fetched_at?: string;
+  origin?: "rss" | "curated-fallback";
+}
 export interface Learning {
   id: string;
   source_ticket_id?: string;
@@ -159,6 +182,8 @@ export interface Learning {
   priority: "normal" | "urgent";
   status: LearningStatus;
   ai_drafted_fields: string[];
+  precedent_incidents: PrecedentIncident[];
+  industry_news: IndustryNewsItem[];
   stats: LearningStats;
   published_at?: string;
   updated_at: string;
@@ -169,7 +194,15 @@ export type LearningInput = Omit<
 >;
 export type LearningDraft = Pick<
   Learning,
-  "title" | "context" | "situation" | "do_points" | "dont_points" | "check_question" | "tags"
+  | "title"
+  | "context"
+  | "situation"
+  | "do_points"
+  | "dont_points"
+  | "check_question"
+  | "tags"
+  | "precedent_incidents"
+  | "industry_news"
 > & { ai_drafted_fields: string[] };
 
 export interface FleetOverview {

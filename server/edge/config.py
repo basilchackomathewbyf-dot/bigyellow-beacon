@@ -42,7 +42,8 @@ JWT_ALGORITHM = "HS256"
 SESSION_EXPIRE_HOURS = 12
 
 # Satellite Link Override: "auto", "up", "down"
-BEACON_LINK_OVERRIDE = os.getenv("BEACON_LINK_OVERRIDE", "auto")
+_link_default = "up" if os.getenv("LOCAL_RUN") == "1" else "auto"
+BEACON_LINK_OVERRIDE = os.getenv("BEACON_LINK_OVERRIDE", _link_default)
 
 # Local Ollama AI Gateway (shipboard GPU inference)
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
@@ -62,6 +63,9 @@ GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 # Gemini text-to-speech (read-aloud for localized learnings)
 GOOGLE_TTS_MODEL_ID = os.getenv("GOOGLE_TTS_MODEL_ID", "gemini-2.5-flash-preview-tts")
 GOOGLE_TTS_VOICE = os.getenv("GOOGLE_TTS_VOICE", "Kore")
+# TTS preview models need speechConfig on the Generative Language API; when only Vertex
+# is configured, use global unless overridden (us-central1 often rejects speechConfig).
+GOOGLE_TTS_VERTEX_LOCATION = os.getenv("GOOGLE_TTS_VERTEX_LOCATION", "global")
 
 
 def _resolve_edge_ai_backend() -> str:

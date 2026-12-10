@@ -59,6 +59,11 @@ const en = {
     stopReading: "Stop",
     speechUnavailable: "Read aloud isn't available in this browser.",
     speechFailed: "Couldn't play audio. Try again.",
+    precedentsTitle: "When this goes wrong",
+    precedentLesson: "Lesson",
+    precedentReadMore: "Read full report",
+    industryNewsTitle: "In the industry news",
+    industryNewsRead: "Read article",
   },
   common: { back: "Back", cancel: "Cancel", send: "Send", tryAgain: "Try again", signOut: "Sign out", language: "Language", anonymous: "Anonymous" },
 };

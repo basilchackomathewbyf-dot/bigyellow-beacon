@@ -6,11 +6,13 @@ Ashore intelligence plane connecting fleet vessels and safety management.
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import PORT, HOST, DEBUG, ROOT_PATH, SHORE_AI_BACKEND, GEMINI_MODEL, OLLAMA_STRUCTURE_MODEL
-from db import init_shore_db
+from config import PORT, HOST, DEBUG, ROOT_PATH, SHORE_AI_BACKEND, GEMINI_MODEL, OLLAMA_STRUCTURE_MODEL, MEDIA_DIR
+from db import init_shore_db, SessionLocal
+from services.fleet_sync_registry import ensure_sync_vessels
 from logging_config import logger, RequestLoggingMiddleware
 from routes.auth_routes import router as auth_router
 from routes.learnings_routes import router as learnings_router
@@ -24,6 +26,8 @@ from routes.channel_routes import router as channel_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_shore_db()
+    with SessionLocal() as db:
+        ensure_sync_vessels(db)
     logger.info("================================================================")
     logger.info("🏢 BigYellow Beacon Shore Server Running (Cloud Run)")
     logger.info(f"📡 Port: http://{HOST}:{PORT}")
@@ -75,6 +79,9 @@ app.add_middleware(
 for r in (auth_router, tickets_router, learnings_router, fleet_router, sync_router, agent_router, channel_router):
     app.include_router(r)
     app.include_router(r, prefix="/api/v1")
+
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="learning-media")
 
 
 @app.get("/shore/docs", include_in_schema=False)
