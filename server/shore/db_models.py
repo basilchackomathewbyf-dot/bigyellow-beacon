@@ -171,6 +171,41 @@ class AccidentCorpusModel(Base):
     embedding = Column(JSON, nullable=True)  # List[float] vector or JSON
 
 
+class AgentSessionModel(Base):
+    """
+    One agent session per near-miss ticket.
+    The agent only proposes; a shore reviewer agrees, disagrees, or asks for a redo.
+    """
+    __tablename__ = "agent_sessions"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str)
+    ticket_id = Column(String(36), nullable=False, index=True)
+    # WAITING | CHANGES_REQUESTED | AGREED | DISMISSED | FAILED
+    status = Column(String(32), default="WAITING", nullable=False)
+    # Learning draft created on Agree; publish is a separate confirm.
+    learning_id = Column(String(36), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=get_utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=get_utc_now, onupdate=get_utc_now, nullable=False)
+
+
+class AgentMessageModel(Base):
+    """
+    Thread inside an agent session. Each proposal redo is a new row, never an overwrite.
+    """
+    __tablename__ = "agent_messages"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str)
+    session_id = Column(String(36), nullable=False, index=True)
+    role = Column(String(16), nullable=False)  # agent | reviewer | system
+    # proposal | agree | disagree | suggest | regenerate | status | assessment
+    kind = Column(String(32), nullable=False)
+    body = Column(Text, default="", nullable=False)
+    payload = Column(JSON, nullable=True)
+    version = Column(Integer, default=1, nullable=False)
+    model = Column(String(128), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=get_utc_now, nullable=False)
+
+
 class ShoreAuditLogModel(Base):
     """
     Shore audit trail for accept, reject, reply, publish, retract.

@@ -11,7 +11,7 @@ import gzip
 import json
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Request, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Request, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from contract.enums import PullChangeType, ShoreStatus, OnboardStatus
@@ -37,6 +37,7 @@ MAX_PUSH_EVENTS = 500
 @router.post("/push", response_model=SyncPushResponse)
 async def push_sync_delta(
     request: Request,
+    background_tasks: BackgroundTasks,
     vessel: VesselModel = Depends(verify_vessel_sync_request),
     db: Session = Depends(get_db),
 ):
@@ -103,6 +104,7 @@ async def push_sync_delta(
 
     acked_ids = []
     rejected_ids = []
+    created_ticket_ids = []
 
     for ev in sorted_events:
         event_id = ev.event_id
@@ -143,6 +145,7 @@ async def push_sync_delta(
                     )
                     db.add(ticket)
                     db.flush()
+                    created_ticket_ids.append(ticket.id)
                 else:
                     if "onboard_status" in payload and payload["onboard_status"]:
                         ticket.onboard_status = payload["onboard_status"]
@@ -199,6 +202,16 @@ async def push_sync_delta(
             rejected_ids.append(event_id)
 
     db.commit()
+
+    # Agent sessions: draft a proposal for each new ticket after the ship ack
+    # is sent, so a slow Gemini call never blocks the satellite window.
+    import config as app_config
+
+    if app_config.SHORE_AGENT_ENABLED and created_ticket_ids:
+        from services.agent_service import start_sessions_for_tickets
+
+        background_tasks.add_task(start_sessions_for_tickets, created_ticket_ids)
+
     return SyncPushResponse(
         success=True,
         acked_event_ids=acked_ids,

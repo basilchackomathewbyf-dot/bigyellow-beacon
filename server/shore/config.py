@@ -40,6 +40,28 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 
+# Agent sessions: Gemini proposes a shore decision + lesson, a person approves.
+# All default off. SHORE_AI_BACKEND above stays the model switch.
+def _flag(name: str) -> bool:
+    return os.getenv(name, "false").lower() in ("true", "1", "yes")
+
+
+SHORE_AGENT_ENABLED = _flag("SHORE_AGENT_ENABLED")
+TEAMS_BOT_ENABLED = _flag("TEAMS_BOT_ENABLED")
+WHATSAPP_BOT_ENABLED = _flag("WHATSAPP_BOT_ENABLED")
+
+# Teams: incoming webhook URL for proposal cards (outbound notifications)
+TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
+# WhatsApp Cloud API (outbound notifications)
+WHATSAPP_API_URL = os.getenv("WHATSAPP_API_URL", "https://graph.facebook.com/v21.0")
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+# Reviewer notification target + sender-to-reviewer map:
+# "+919900000001:reviewer@beacon.maritime,+919900000002:admin@beacon.maritime"
+WHATSAPP_NOTIFY_NUMBERS = os.getenv("WHATSAPP_NOTIFY_NUMBERS", "")
+WHATSAPP_REVIEWER_MAP = os.getenv("WHATSAPP_REVIEWER_MAP", "")
+
 # Reverse Proxy / Gateway subpath prefix (e.g. "/shore" if hosted behind API gateway)
 ROOT_PATH = os.getenv("ROOT_PATH", os.getenv("SHORE_ROOT_PATH", ""))
 
