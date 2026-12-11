@@ -29,6 +29,8 @@ export function playGeminiAudioBlob(blob: Blob): Promise<void> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    audio.playbackRate = 0.8;
+    audio.preservesPitch = true;
     currentAudio = audio;
     audio.onended = () => {
       URL.revokeObjectURL(url);

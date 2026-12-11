@@ -1,4 +1,5 @@
 import { normalizeCrewLanguage } from "@/lib/languages";
+import { learningPointLines } from "@/lib/learning-points";
 import { stopGeminiAudioPlayback } from "@/lib/learning-speech-store";
 import type { Learning } from "@/api/types";
 
@@ -149,10 +150,12 @@ export function buildLessonSpeechChunks(
 ): string[] {
   const chunks: string[] = [];
   if (l.title) chunks.push(l.title);
-  if (l.context) chunks.push(l.context);
+  const contextLines = learningPointLines(l.context);
+  if (contextLines.length) chunks.push(...contextLines);
   if (mode === "summary") return splitForSpeech(chunks.join(". "));
 
-  if (l.situation) chunks.push(l.situation);
+  const situationLines = learningPointLines(l.situation);
+  if (situationLines.length) chunks.push(...situationLines);
   for (const point of l.do_points) {
     chunks.push(`${labels.do}. ${point}`);
   }
@@ -192,7 +195,7 @@ function speakOneChunk(
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = langTag;
     if (voice) utter.voice = voice;
-    utter.rate = 0.88;
+    utter.rate = 0.8;
     utter.pitch = 1;
     utter.volume = 1;
 

@@ -145,6 +145,10 @@ def _published_learnings_formatted(db: Session) -> List[Dict[str, Any]]:
         hypothesis_id="H3",
     )
     # #endregion
+    from services.learning_media_mirror import mirror_learning_media
+
+    for row in learnings:
+        mirror_learning_media(getattr(row, "media", None))
     if not learnings:
         seed_l1 = LearningModel(
             id="l1",

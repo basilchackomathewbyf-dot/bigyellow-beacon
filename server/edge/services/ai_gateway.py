@@ -553,16 +553,11 @@ class AIGateway:
         return out.getvalue()
 
     @staticmethod
-    def _build_tts_prompt(text: str, language_code: Optional[str]) -> str:
-        lang = (language_code or "en").strip()
-        prompt = (
-            "Read the following maritime safety microlearning aloud in a clear, calm, "
-            "natural voice suitable for ship crew training."
-        )
-        if lang.lower() not in ("en", "english"):
-            prompt += f" Use language code {lang}. Do not translate — read the text as written."
-        prompt += f'\n\n"""{text}"""'
-        return prompt
+    def _build_tts_prompt(text: str, language_code: Optional[str] = None) -> str:
+        # Gemini TTS speaks the whole prompt. Style lines such as
+        # "Read the following microlearning…" were being read aloud.
+        del language_code
+        return (text or "").strip()
 
     def _wav_from_inline_audio(self, raw: bytes, mime_type: Optional[str]) -> bytes:
         mime = (mime_type or "audio/L16;rate=24000").lower()

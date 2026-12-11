@@ -109,7 +109,7 @@ async def serve_upload(name: str):
     return FileResponse(path, headers={"Access-Control-Allow-Origin": "*"})
 
 
-for _prefix in ("/uploads", "/media", "/api/v1/uploads"):
+for _prefix in ("/uploads", "/media", "/api/v1/uploads", "/api/v1/media"):
     app.add_api_route(f"{_prefix}/{{name}}", serve_upload, methods=["GET", "HEAD"], include_in_schema=False)
 
 

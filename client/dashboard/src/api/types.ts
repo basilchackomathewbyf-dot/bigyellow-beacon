@@ -131,6 +131,16 @@ export interface MediaItem {
   duration_s?: number;
   bytes: number;
   primary?: boolean;
+  origin?: string;
+}
+
+export interface MediaGenerateResponse {
+  items: MediaItem[];
+  model: string;
+  ai_generated: boolean;
+  available?: boolean;
+  generated_at?: string;
+  warning?: string;
 }
 export type AudienceMode = "same_vessel" | "selected" | "all";
 export interface Audience {

@@ -1,9 +1,11 @@
 /**
  * Learning Media Helper
  * Resolves images for maritime safety learnings.
- * If backend sends a valid picture, show that.
+ * If backend sends a valid picture, show that (via the edge /media path).
  * Otherwise, show different maritime safety images deterministically per learning.
  */
+
+import { mediaUrl } from "@/api/config";
 
 export const FALLBACK_LEARNING_IMAGES = [
   "https://images.unsplash.com/photo-1572883454114-1cf0031ede2a?w=1000&q=80", // Deck machinery & winch safety
@@ -43,7 +45,7 @@ export function getLearningImageUrl(
 ): string {
   const url = media?.url?.trim();
   if (url && url.length > 0) {
-    return url;
+    return mediaUrl(url) ?? url;
   }
   return getFallbackImageForLearning(key);
 }

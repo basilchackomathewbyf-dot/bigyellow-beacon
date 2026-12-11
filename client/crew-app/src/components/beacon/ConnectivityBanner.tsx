@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { CloudOff, RadioTower, Satellite, Server, Sparkles } from "lucide-react";
+import { CloudOff, RadioTower, Satellite, Server, Sparkles, WifiOff } from "lucide-react";
 import { API_BASE_URL } from "@/api/config";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSyncStatus, qk } from "@/hooks/queries";
 import { events } from "@/api/events";
 import { flushOutbox, onOutboxChange } from "@/lib/outbox";
+import { formatUnreachableSince } from "@/lib/connectivity";
 import { cn } from "@/lib/utils";
 
 export function useOutboxCount() {
@@ -20,6 +21,8 @@ export function ConnectivityBanner() {
   const [online, setOnline] = useState(true);
   const [aiLabel, setAiLabel] = useState<string | null>(null);
   const [aiPlacement, setAiPlacement] = useState<"edge" | "online" | null>(null);
+  const [unreachableSince, setUnreachableSince] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     setOnline(navigator.onLine);
@@ -49,22 +52,48 @@ export function ConnectivityBanner() {
   }, [qc]);
 
   const reachable = online && !sync.isError;
+
+  useEffect(() => {
+    if (!reachable) {
+      setUnreachableSince((prev) => prev ?? Date.now());
+    } else {
+      setUnreachableSince(null);
+    }
+  }, [reachable]);
+
+  useEffect(() => {
+    if (!unreachableSince) return;
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [unreachableSince]);
+
   useEffect(() => {
     if (reachable && pending > 0) void flushOutbox().then((n) => { if (n) void qc.invalidateQueries(); });
   }, [reachable, pending, qc]);
 
   const state = !reachable ? "edge" : sync.data?.link === "DOWN" ? "shore" : "ok";
   const last = sync.data ? new Date(sync.data.last_pull_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const timeFrame =
+    unreachableSince != null ? ` · ${formatUnreachableSince(unreachableSince, now)}` : "";
+
+  const edgeText = !online
+    ? `No internet on this phone, saving locally${timeFrame}`
+    : `Ship server unreachable, saving on this phone${timeFrame}`;
+
   const cfg = {
     ok: { icon: RadioTower, text: "Connected to ship server", cls: "bg-secondary-soft text-secondary" },
-    edge: { icon: CloudOff, text: "Ship server unreachable, saving on this phone", cls: "bg-warn-soft text-warn" },
+    edge: {
+      icon: !online ? WifiOff : CloudOff,
+      text: edgeText,
+      cls: "bg-warn-soft text-warn",
+    },
     shore: { icon: Satellite, text: `Ship offline from shore, last sync ${last}`, cls: "bg-primary-soft text-primary" },
   }[state];
   const Icon = cfg.icon;
 
   return (
     <div role="status" aria-live="polite" className={cn("flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-medium", cfg.cls)}>
-      <Icon className="size-3.5" aria-hidden />
+      <Icon className="size-3.5 shrink-0" aria-hidden />
       <span className="truncate">{cfg.text}</span>
       {aiLabel && (
         <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 text-[11px] text-foreground shadow-soft">

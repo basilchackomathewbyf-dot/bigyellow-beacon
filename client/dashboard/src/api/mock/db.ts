@@ -319,9 +319,15 @@ export const mock = {
       return {
         title: t ? `Lesson: ${topic}`.slice(0, 60) : "Stop, think, report",
         context: t
-          ? `Reported on ${t.vessel.name}. Similar reports seen on ${t.similar_count} other vessels.`
-          : "A fleet-wide reminder.",
-        situation: t?.description_en ?? "A hazard noticed during routine work.",
+          ? `Reported on ${t.vessel.name}.\nSimilar reports on ${t.similar_count} other vessels.\nTreat repeats as a fleet pattern, not bad luck.`
+          : "Fleet-wide safety reminder.\nSmall hazards left unchecked often grow.\nSpeaking up protects the whole crew.",
+        situation: t
+          ? [
+              t.description_en ?? "A hazard noticed during routine work.",
+              "The job continued briefly before the area was made safe.",
+              "Conditions matched a known precursor — not a one-off.",
+            ].join("\n")
+          : "Routine task underway.\nSomething looked wrong but work continued.\nStopping early prevents injury.",
         do_points: [
           "Stop the job when something looks wrong",
           "Make the area safe and report",
@@ -354,17 +360,7 @@ export const mock = {
             url: "https://www.gov.uk/maib-reports",
           },
         ],
-        industry_news: ticketId
-          ? [
-              {
-                title: "Industry focus on mooring and hydraulic safety during Q4 inspections",
-                summary: "Fleet managers report tighter PSC attention to deck leaks and mooring line condition.",
-                source_name: "Fleet safety bulletin",
-                url: "https://maritime-executive.com",
-                origin: "curated-fallback" as const,
-              },
-            ]
-          : [],
+        industry_news: [],
         ai_drafted_fields: [
           "title",
           "context",
@@ -374,7 +370,6 @@ export const mock = {
           "check_question",
           "tags",
           "precedent_incidents",
-          ...(ticketId ? (["industry_news"] as const) : []),
         ],
       };
     });

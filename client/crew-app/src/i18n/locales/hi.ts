@@ -53,6 +53,8 @@ const hi: Dict = {
     ackFailed: "पुष्टि दर्ज नहीं हो सकी। फिर कोशिश करें।",
     answerRight: "सही उत्तर।",
     answerWrong: "ठीक नहीं — ऊपर फिर पढ़ें।",
+    contextHeading: "यह क्यों ज़रूरी है",
+    situationHeading: "किन बातों पर ध्यान दें",
     searchLanguage: "भाषा खोजें…",
     noLanguageMatch: "कोई भाषा नहीं मिली।",
     fleetLanguages: "बेड़े की भाषाएँ",

@@ -11,5 +11,9 @@ google-genai>=0.1.0
 psycopg2-binary>=2.9.9
 pgvector>=0.3.0
 httpx>=0.27.0
+# Hero images use the Stability REST API via httpx. stability-sdk pulls grpcio-tools,
+# which has no Python 3.14 wheel. gRPC (grpc.stability.ai) is legacy; image routes
+# on api.stability.ai were retired 2026-12-10 in favour of https://stability.comfy.org.
+Pillow>=10.0.0
 pytest>=8.0.0
 pytest-asyncio>=0.23.0

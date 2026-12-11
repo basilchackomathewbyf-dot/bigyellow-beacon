@@ -24,8 +24,19 @@ import {
 
 type LangRow = { code: string; name: string; label: string; pinned?: boolean };
 
+function languageShortCode(code: string): string {
+  const base = code.split("-")[0];
+  return base.length <= 3 ? base.toUpperCase() : base.slice(0, 3).toUpperCase();
+}
+
 /** Searchable dropdown of Google Translate NMT languages (fleet pins shown first). */
-export function LanguageSelect({ className }: { className?: string }) {
+export function LanguageSelect({
+  className,
+  variant = "default",
+}: {
+  className?: string;
+  variant?: "default" | "compact";
+}) {
   const { t, i18n } = useTranslation();
   const { update } = useSession();
   const prefs = useUpdatePrefs();
@@ -57,27 +68,52 @@ export function LanguageSelect({ className }: { className?: string }) {
     setOpen(false);
   };
 
+  const compact = variant === "compact";
+
   return (
-    <div className={cn("flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3", className)}>
-      <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        <Languages className="size-3.5" aria-hidden />
-        {t("common.language")}
-      </span>
+    <div
+      className={cn(
+        compact ? "inline-flex shrink-0" : "flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3",
+        className,
+      )}
+    >
+      {!compact && (
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <Languages className="size-3.5" aria-hidden />
+          {t("common.language")}
+        </span>
+      )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
-            variant="outline"
+            variant={compact ? "ghost" : "outline"}
             role="combobox"
             aria-expanded={open}
+            aria-label={compact ? `${t("common.language")}: ${languageLabel(active)}` : undefined}
             disabled={prefs.isPending || langsQ.isLoading}
-            className="h-11 w-full justify-between rounded-xl font-normal sm:max-w-md"
+            className={cn(
+              "tap justify-between font-normal",
+              compact
+                ? "h-8 gap-1 rounded-full px-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+                : "h-11 w-full rounded-xl sm:max-w-md",
+            )}
           >
-            <span className="truncate">{languageLabel(active)}</span>
-            <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+            {compact ? (
+              <>
+                <Languages className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                <span className="tabular-nums">{languageShortCode(active)}</span>
+                <ChevronsUpDown className="size-3 shrink-0 opacity-40" />
+              </>
+            ) : (
+              <>
+                <span className="truncate">{languageLabel(active)}</span>
+                <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+              </>
+            )}
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[min(100vw-2rem,22rem)] p-0" align="start">
+        <PopoverContent className="w-[min(100vw-2rem,22rem)] p-0" align={compact ? "end" : "start"}>
           <Command
             filter={(value, search) => (value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}
           >

@@ -26,6 +26,7 @@ from config import (
     BEACON_LINK_OVERRIDE,
 )
 from security import compute_sync_hmac
+from services.learning_media_mirror import mirror_learning_media
 from services.sse_manager import sse_manager
 from contract.enums import SSEEvent, ShoreStatus, LearningStatus, PullChangeType
 from contract.models import SyncDelta, SyncDeltaEvent, to_utc_iso
@@ -312,6 +313,7 @@ class SyncWorker:
                                 origin="shore",
                                 version=payload.get("version", 1),
                             )
+                            mirror_learning_media(learn.media)
                             db.add(learn)
                         else:
                             learn.title = payload.get("title", learn.title)
@@ -319,6 +321,7 @@ class SyncWorker:
                             learn.body = payload.get("body", learn.body)
                             learn.status = LearningStatus.PUBLISHED.value
                             learn.media = payload.get("media", learn.media)
+                            mirror_learning_media(learn.media)
                             existing_extra = (
                                 dict(learn.target_vessel_ids)
                                 if isinstance(learn.target_vessel_ids, dict)

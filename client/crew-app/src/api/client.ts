@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "./config";
+import { unreachableApiMessage } from "@/lib/connectivity";
 import { ApiError } from "./types";
 
 const KEY = "beacon.session";
@@ -70,7 +71,7 @@ export async function api<T>(
     }).catch(() => {});
   }
   // #endregion
-    throw new ApiError(0, "Ship server unreachable");
+    throw new ApiError(0, unreachableApiMessage());
   }
   if (!res.ok) {
   // #region agent log
@@ -110,7 +111,7 @@ export async function apiBlob(path: string): Promise<Blob> {
   try {
     res = await fetch(buildUrl(path), { method: "GET", headers });
   } catch {
-    throw new ApiError(0, "Ship server unreachable");
+    throw new ApiError(0, unreachableApiMessage());
   }
   if (!res.ok) {
     const text = await res.text();

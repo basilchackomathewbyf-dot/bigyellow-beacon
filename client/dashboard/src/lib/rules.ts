@@ -20,7 +20,7 @@ export const IMAGE_MAX_BYTES = 5 * MB;
 export const VIDEO_MAX_BYTES = 20 * MB;
 export const VIDEO_MAX_SECONDS = 6;
 export const MAX_EXTRA_IMAGES = 2;
-export const SHIP_BUDGET_BYTES = 2 * MB;
+export const SHIP_BUDGET_BYTES = 3 * MB;
 
 export type MediaCheck =
   | { ok: true; kind: MediaItem["kind"]; note?: "resize" | "gif_to_video" }
@@ -49,11 +49,10 @@ export function canAddMedia(existing: Pick<MediaItem, "kind">[], kind: MediaItem
   return existing.length - 1 < MAX_EXTRA_IMAGES;
 }
 
-/** Rough post-compression estimate of what ships will download. */
+/** Bytes the ship will download for the selected media. Images use their real file size. */
 export function estimateDeliveryBytes(items: Pick<MediaItem, "kind" | "bytes" | "duration_s">[]) {
   return items.reduce((sum, m) => {
-    if (m.kind === "image") return sum + Math.min(m.bytes, 350_000);
-    if (m.kind === "gif") return sum + Math.round(m.bytes * 0.25);
+    if (m.kind === "image" || m.kind === "gif") return sum + Math.max(0, m.bytes || 0);
     return sum + Math.round((m.duration_s ?? 6) * 120_000);
   }, 0);
 }

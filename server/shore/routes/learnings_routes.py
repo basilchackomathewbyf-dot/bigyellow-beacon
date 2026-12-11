@@ -105,6 +105,16 @@ class LearningDraftRequest(BaseModel):
     key_safety_action: Optional[str] = None
 
 
+class LearningMediaGenerateRequest(BaseModel):
+    title: Optional[str] = ""
+    context: Optional[str] = ""
+    situation: Optional[str] = ""
+    tags: Optional[Dict[str, Any]] = None
+    count: int = Field(default=3, ge=1, le=3)
+    # Optional Stability key-values (width, height, samples, model_id). API key stays in env only.
+    stability_options: Optional[Dict[str, Any]] = None
+
+
 class AnchorCardCreateRequest(BaseModel):
     publish_date: Optional[str] = None
     scheduled_date: Optional[str] = None
@@ -509,12 +519,24 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
     )
 
     title = draft["title"]
-    context = draft["summary"]
-    situation = draft["body"]
+    ctx_pts = draft.get("context_points")
+    sit_pts = draft.get("situation_points")
+    if isinstance(ctx_pts, list) and ctx_pts:
+        context = "\n".join(str(p).strip() for p in ctx_pts if str(p).strip())
+    else:
+        context = "\n".join(
+            p for p in [draft.get("summary", ""), draft.get("body", "")] if p
+        )[:500]
+    if isinstance(sit_pts, list) and sit_pts:
+        situation = "\n".join(str(p).strip() for p in sit_pts if str(p).strip())
+    else:
+        situation = str(draft.get("body") or draft.get("summary") or "")
     suggested = draft.get("suggested_topics") or []
     if isinstance(suggested, list) and suggested:
-        do_points = [str(x) for x in suggested[:3]] + do_points
-        do_points = do_points[:3]
+        tag_keys = ("tool", "area", "situation")
+        for i, key in enumerate(tag_keys):
+            if i < len(suggested) and suggested[i]:
+                tags[key] = str(suggested[i]).replace("_", " ")
 
     extra = {
         "context": context,
@@ -564,6 +586,48 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
     db.refresh(learning)
 
     return serialize_shore_learning(learning)
+
+
+@router.post("/learnings/media/generate")
+def generate_learning_media_suggestions(req: LearningMediaGenerateRequest):
+    """
+    Generate up to three hero images (Stability.ai; Gemini only when LEARNING_IMAGE_GEMINI_ENABLED=true).
+    """
+    from services.image_generators.stability_ai_generator import StabilityImageError
+    from services.learning_image_service import generate_learning_images, media_generate_metadata
+
+    try:
+        items, model_label = generate_learning_images(
+            title=req.title or "",
+            context=req.context or "",
+            situation=req.situation or "",
+            tags=req.tags if isinstance(req.tags, dict) else None,
+            count=req.count,
+            stability_options=req.stability_options,
+        )
+    except StabilityImageError as ex:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": str(ex), "code": "image_generation_failed"},
+        ) from ex
+    meta = media_generate_metadata()
+    if not items and not meta.get("available"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "Image generation requires STABILITY_AI_API_KEY (set in services/shore .env)",
+                "code": "image_generation_unavailable",
+            },
+        )
+    body: Dict[str, Any] = {
+        "items": items,
+        "model": model_label,
+        "ai_generated": bool(items),
+        **meta,
+    }
+    if meta.get("available") and not items:
+        body["warning"] = "image_generation_failed"
+    return body
 
 
 def _media_extension(kind: str, content_type: str, filename: Optional[str]) -> str:

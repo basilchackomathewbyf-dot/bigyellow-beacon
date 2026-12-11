@@ -51,6 +51,8 @@ const en = {
     ackFailed: "Could not record confirmation. Please try again.",
     answerRight: "That's right.",
     answerWrong: "Not quite — have another look above.",
+    contextHeading: "Why this matters",
+    situationHeading: "What to watch for",
     searchLanguage: "Search languages…",
     noLanguageMatch: "No language found.",
     fleetLanguages: "Fleet languages",

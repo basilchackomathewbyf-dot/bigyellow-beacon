@@ -95,10 +95,10 @@ function Report() {
   const [sending, setSending] = useState(false);
 
   const hasInput = !!audio || photos.length > 0 || text.trim().length > 0;
-  const hasProgress =
-    phase !== "compose" || hasInput || !!draftId || !!sentText || mic.recording;
+  const showCancelDiscard =
+    phase !== "done" &&
+    (phase !== "compose" || hasInput || mic.recording || !!draftId || !!sentText);
   const question = phase === "review" ? structure?.clarifying_question : undefined;
-  const step = phase === "compose" ? 0 : phase === "thinking" || phase === "review" ? 1 : 2;
 
   const sendCapture = async () => {
     const captured = text.trim();
@@ -214,41 +214,47 @@ function Report() {
 
   const composerOn = phase === "compose" || !!question;
 
+  const discardDialog = (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 shrink-0 gap-1.5 rounded-full border-coral/35 bg-card px-3 text-xs font-semibold text-coral shadow-soft hover:bg-coral-soft"
+        >
+          <X className="size-3.5" aria-hidden />
+          {t("common.cancel")}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("report.discardTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("report.discardDescription")}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("report.discardKeep")}</AlertDialogCancel>
+          <AlertDialogAction onClick={discardAndLeave}>{t("report.discardConfirm")}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-11rem)] max-w-2xl flex-col">
+      {/* Sticks for full report scroll; lives in the content column so it never hits the profile avatar. */}
+      <div
+        className={cn(
+          "sticky z-30 -mx-4 mb-4 flex items-center justify-between gap-3 border-b border-border/40 bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/85",
+          "top-[calc(env(safe-area-inset-top,0px)+3.25rem)] sm:-mx-6 sm:px-6 lg:top-3",
+        )}
+      >
+        <span className="rounded-full bg-coral-soft px-3 py-1 text-xs font-bold text-coral">Near-miss</span>
+        {showCancelDiscard && discardDialog}
+      </div>
+
       <header className="mb-5">
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-coral-soft px-3 py-1 text-xs font-bold text-coral">Near-miss</span>
-          {phase !== "done" && (
-            hasProgress ? (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost" size="sm" className="ml-auto h-8 rounded-full px-3 text-xs font-semibold text-muted-foreground">
-                    {t("common.cancel")}
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{t("report.discardTitle")}</AlertDialogTitle>
-                    <AlertDialogDescription>{t("report.discardDescription")}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{t("report.discardKeep")}</AlertDialogCancel>
-                    <AlertDialogAction onClick={discardAndLeave}>{t("report.discardConfirm")}</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            ) : (
-              <Button variant="ghost" size="sm" className="ml-auto h-8 rounded-full px-3 text-xs font-semibold text-muted-foreground" onClick={discardAndLeave}>
-                {t("common.cancel")}
-              </Button>
-            )
-          )}
-          <div className={cn("flex w-36 gap-1", phase === "done" && "ml-auto")} aria-label={`Step ${step + 1} of 3`}>
-            {["Capture", "Review", "Send"].map((s, i) => <span key={s} title={s} className={cn("h-1.5 flex-1 rounded-full transition-colors", i <= step ? "bg-sunrise" : "bg-border")} />)}
-          </div>
-        </div>
-        <h1 className="mt-3 text-3xl font-extrabold tracking-tight">What happened?</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight">What happened?</h1>
         <p className="mt-1 text-muted-foreground">{t("report.capture.subtitle")}</p>
       </header>
 

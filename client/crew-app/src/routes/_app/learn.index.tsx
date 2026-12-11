@@ -8,6 +8,7 @@ import { ListSkeleton, PageHeader, Chip } from "@/components/beacon/bits";
 import { LanguageSelect } from "@/components/beacon/LanguageSelect";
 import { getLearningImageUrl, getFallbackImageForLearning } from "@/lib/learning-media";
 import { LearningReadAloudButton } from "@/components/beacon/LearningReadAloudButton";
+import { learningPointLines } from "@/lib/learning-points";
 
 export const Route = createFileRoute("/_app/learn/")({
   head: () => ({ meta: [{ title: "Learn — Beacon" }, { name: "description", content: "Short safety lessons from across the fleet." }, { property: "og:title", content: "Learn — Beacon" }, { property: "og:description", content: "Short safety lessons from the fleet." }] }),
@@ -20,34 +21,13 @@ function Learn() {
   useEffect(() => {
     void getVoicesWhenReady();
   }, []);
-  useEffect(() => {
-    // #region agent log
-    fetch("http://127.0.0.1:7508/ingest/803fa909-faea-4320-be29-e54cd9b4fee7", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c88c5d" },
-      body: JSON.stringify({
-        sessionId: "c88c5d",
-        runId: "pre-fix",
-        hypothesisId: "H5",
-        location: "learn.index.tsx",
-        message: "learn list query state",
-        data: {
-          isLoading: q.isLoading,
-          isError: q.isError,
-          errorStatus: q.error && typeof q.error === "object" && "status" in q.error ? (q.error as { status?: number }).status : null,
-          count: q.data?.length ?? null,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [q.isLoading, q.isError, q.data, q.error]);
   return (
     <div>
-      <PageHeader title={t("learn.title")} subtitle={t("learn.subtitle")} />
-      <div className="surface mb-6 p-4">
-        <LanguageSelect />
-      </div>
+      <PageHeader
+        title={t("learn.title")}
+        subtitle={t("learn.subtitle")}
+        action={<LanguageSelect variant="compact" />}
+      />
       {q.isLoading ? <ListSkeleton /> : q.isError ? (
         <p className="text-sm text-destructive">Could not load lessons from the ship server. Check that the edge server is running and try again.</p>
       ) : (
@@ -87,7 +67,9 @@ function Learn() {
                 </div>
                 <div className="min-h-0 flex-1 p-4">
                   <p className="line-clamp-2 font-semibold leading-snug">{l.title}</p>
-                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{l.context}</p>
+                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                    {learningPointLines(l.context)[0] ?? l.context}
+                  </p>
                 </div>
               </Link>
             );

@@ -47,9 +47,20 @@ class TicketAnalysisSchema(BaseModel):
 
 class LearningDraftSchema(BaseModel):
     title: str = Field(..., description="Concise learning campaign title")
-    summary: str = Field(..., description="One-sentence summary of the key safety action")
-    body: str = Field(..., description="1-page maritime micro-learning body text")
-    suggested_topics: list[str] = Field(default_factory=list, description="3 related topic tags")
+    summary: str = Field(..., description="One short headline for the lesson")
+    context_points: list[str] = Field(
+        ...,
+        description="2–3 bullet points: why this matters, fleet pattern, or risk (no paragraphs)",
+        min_length=2,
+        max_length=4,
+    )
+    situation_points: list[str] = Field(
+        ...,
+        description="2–4 bullet points: what happened pattern, hazard, and what crew should notice",
+        min_length=2,
+        max_length=5,
+    )
+    suggested_topics: list[str] = Field(default_factory=list, description="3 related topic tags for tool/area/situation")
 
 
 class AnchorWeekSchema(BaseModel):
@@ -110,21 +121,9 @@ def _gemini_client():
     global _gemini_client_cached
     if _gemini_client_cached is not None:
         return _gemini_client_cached
-    from google import genai
-    from google.genai import types
+    from services.gemini_client_factory import create_genai_client
 
-    http_options = types.HttpOptions(timeout=20_000)
-    if GOOGLE_CLOUD_PROJECT:
-        _gemini_client_cached = genai.Client(
-            vertexai=True,
-            project=GOOGLE_CLOUD_PROJECT,
-            location=GOOGLE_CLOUD_LOCATION,
-            http_options=http_options,
-        )
-    elif GEMINI_API_KEY:
-        _gemini_client_cached = genai.Client(api_key=GEMINI_API_KEY, http_options=http_options)
-    else:
-        raise RuntimeError("No Gemini credentials configured (GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)")
+    _gemini_client_cached = create_genai_client(timeout_ms=20_000)
     return _gemini_client_cached
 
 
@@ -174,7 +173,7 @@ def _generate_structured(prompt: str, schema, temperature: float = 0.2):
             if not _cloud_configured():
                 continue
             raw = _gemini_generate_json(prompt, schema, temperature=temperature)
-            model_label = ("vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/") + GEMINI_MODEL
+            model_label = ("gemini/" if GEMINI_API_KEY else "vertex/") + GEMINI_MODEL
         if not raw:
             continue
         try:
@@ -285,7 +284,8 @@ def generate_learning_draft(
         {
             "title": "string",
             "summary": "string",
-            "body": "string",
+            "context_points": ["string", "string", "string"],
+            "situation_points": ["string", "string", "string", "string"],
             "suggested_topics": ["string", "string", "string"],
         }
     )
@@ -314,9 +314,10 @@ Key Safety Action: {key_safety_action}
 {news_block}
 Requirements:
 - Title: short and action-oriented.
-- Summary: one sentence stating the mandatory safety behaviour.
-- Body: 3 short paragraphs (what happened pattern, why it matters including industry context if provided, what to do), max 220 words.
-- suggested_topics: 3 related topic tags.
+- Summary: one short headline (max 120 chars).
+- context_points: 2–3 concise bullets (why it matters / fleet risk). No paragraphs; each bullet max ~20 words.
+- situation_points: 2–4 concise bullets (what happened pattern, hazard cues, what to watch for). No paragraphs.
+- suggested_topics: 3 short tags for tool, area, situation.
 - Never include crew names, ranks, vessel names, or personal identifiers.
 
 Return ONLY valid JSON matching this schema exactly:
@@ -340,11 +341,18 @@ Return ONLY valid JSON matching this schema exactly:
         )
     return {
         "title": topic or "Hydraulic Line Pre-Operation Lockout Protocol",
-        "summary": "Mandatory isolation of deck crane hydraulic manifolds prior to maintenance.",
-        "body": (
-            f"Based on precedent incidents involving pressurized fluid injection: {incident_context}\n"
-            f"Key Action: {key_safety_action}{industry_note}"
-        ),
+        "summary": "Isolate hydraulics before you open a pressurised line.",
+        "context_points": [
+            "Pressurised fluid can inject through skin with little visible warning.",
+            "Similar near-misses often start with a small weep at a fitting.",
+            f"Fleet focus: {key_safety_action[:80]}" if key_safety_action else "Routine inspections catch leaks early.",
+        ][:3],
+        "situation_points": [
+            incident_context[:100] if incident_context else "Crew found leakage during routine rounds.",
+            "Work continued briefly instead of stopping to isolate the circuit.",
+            "Secondary barrier sleeves or guards were missing or loose.",
+            (industry_note.replace("\n", " ").strip()[:100] if industry_note else "Treat any weep as stop-work until verified safe."),
+        ][:4],
         "suggested_topics": ["Hydraulics", "Lockout/Tagout", "Deck Safety"],
         "model": "deterministic-fallback",
         "generated_at": now_iso,

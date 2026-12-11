@@ -40,15 +40,18 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.lower() in ("true", "1", "yes")
+
+
 # Agent sessions: Gemini proposes a shore decision + lesson, a person approves.
 # All default off. SHORE_AI_BACKEND above stays the model switch.
-def _flag(name: str) -> bool:
-    return os.getenv(name, "false").lower() in ("true", "1", "yes")
-
-
-SHORE_AGENT_ENABLED = _flag("SHORE_AGENT_ENABLED")
-TEAMS_BOT_ENABLED = _flag("TEAMS_BOT_ENABLED")
-WHATSAPP_BOT_ENABLED = _flag("WHATSAPP_BOT_ENABLED")
+SHORE_AGENT_ENABLED = _env_bool("SHORE_AGENT_ENABLED")
+TEAMS_BOT_ENABLED = _env_bool("TEAMS_BOT_ENABLED")
+WHATSAPP_BOT_ENABLED = _env_bool("WHATSAPP_BOT_ENABLED")
 
 # Teams: incoming webhook URL for proposal cards (outbound notifications)
 TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
@@ -61,6 +64,23 @@ WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 # "+919900000001:reviewer@beacon.maritime,+919900000002:admin@beacon.maritime"
 WHATSAPP_NOTIFY_NUMBERS = os.getenv("WHATSAPP_NOTIFY_NUMBERS", "")
 WHATSAPP_REVIEWER_MAP = os.getenv("WHATSAPP_REVIEWER_MAP", "")
+
+# Microlearning hero images — Stability (primary); Gemini optional via LEARNING_IMAGE_GEMINI_ENABLED
+DEFAULT_IMAGE_GENERATOR = (os.getenv("DEFAULT_IMAGE_GENERATOR", "stability") or "stability").lower()
+# Set LEARNING_IMAGE_GEMINI_ENABLED=true to allow Gemini as fallback / primary for hero images only.
+LEARNING_IMAGE_GEMINI_ENABLED = _env_bool("LEARNING_IMAGE_GEMINI_ENABLED", False)
+STABILITY_AI_API_KEY = os.getenv("STABILITY_AI_API_KEY", "") or os.getenv("STABILITY_API_KEY", "")
+# Comfy key (comfyui-...) after Stability moved image routes off api.stability.ai (2026-12-10).
+COMFY_API_KEY = os.getenv("COMFY_API_KEY", "")
+STABILITY_AI_HOST = (os.getenv("STABILITY_AI_HOST", "grpc.stability.ai:443") or "grpc.stability.ai:443").rstrip("/")
+STABILITY_AI_REST_HOST = (
+    os.getenv("STABILITY_AI_REST_HOST", "https://api.stability.ai") or "https://api.stability.ai"
+).rstrip("/")
+STABILITY_AI_MODEL_ID = os.getenv("STABILITY_AI_MODEL_ID", "stable-diffusion-xl-1024-v1-0")
+STABILITY_AI_WIDTH = int(os.getenv("STABILITY_AI_WIDTH", "1024"))
+STABILITY_AI_HEIGHT = int(os.getenv("STABILITY_AI_HEIGHT", "1024"))
+GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")
+GEMINI_IMAGE_LOCATION = os.getenv("GEMINI_IMAGE_LOCATION", "global")
 
 # Reverse Proxy / Gateway subpath prefix (e.g. "/shore" if hosted behind API gateway)
 ROOT_PATH = os.getenv("ROOT_PATH", os.getenv("SHORE_ROOT_PATH", ""))

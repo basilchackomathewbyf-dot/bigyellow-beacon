@@ -7,12 +7,17 @@ import type { Learning, LearningInput, VesselType } from "@/api/types";
 import { useDraftLearning, usePublishLearning, useRetractLearning, useSaveLearning, useVessels } from "@/hooks/use-content";
 import { useTicket } from "@/hooks/use-tickets";
 import { buildLearningImageSearchQuery } from "@/lib/learning-image-search";
+import {
+  CONTEXT_POINT_SLOTS,
+  SITUATION_POINT_SLOTS,
+  formatLearningPoints,
+  parseLearningPoints,
+} from "@/lib/learning-points";
 import { SHIP_BUDGET_BYTES, audienceCount, estimateDeliveryBytes } from "@/lib/rules";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -83,10 +88,21 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
 
   const count = audienceCount(form.audience.mode, form.audience.vessel_ids, vessels.length);
   const overBudget = estimateDeliveryBytes(form.media) > SHIP_BUDGET_BYTES;
-  const valid = form.title.trim() && form.situation.trim() && !overBudget && count > 0;
+  const valid =
+    form.title.trim() &&
+    parseLearningPoints(form.situation, SITUATION_POINT_SLOTS).some((p) => p.trim()) &&
+    !overBudget &&
+    count > 0;
+
+  const setPointField = (field: "context" | "situation", slots: number, index: number, value: string) => {
+    const current = parseLearningPoints(form[field], slots);
+    current[index] = value;
+    set(field, formatLearningPoints(current));
+  };
 
   const effectiveInput = (): LearningInput => ({
     ...form,
+    industry_news: [],
     audience: form.audience.mode === "same_vessel" ? { mode: "same_vessel", vessel_ids: vesselId ? [vesselId] : form.audience.vessel_ids } : form.audience,
     media: form.media.map(({ preview_url: _preview, ...item }) => item),
   });
@@ -99,7 +115,6 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
           ...d,
           tags: { ...f.tags, ...d.tags },
           precedent_incidents: d.precedent_incidents ?? f.precedent_incidents,
-          industry_news: d.industry_news ?? f.industry_news,
         })),
     });
 
@@ -124,6 +139,11 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
     () => buildLearningImageSearchQuery(form),
     [form.title, form.context, form.situation, form.tags],
   );
+  let sectionNum = 0;
+  const nextSection = () => {
+    sectionNum += 1;
+    return sectionNum;
+  };
 
   return (
     <div>
@@ -150,6 +170,21 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">
+          <Card n={nextSection()} title={t("learn.media")}>
+            <MediaUploader
+              value={form.media}
+              onChange={(m) => set("media", m)}
+              ticketPhotos={ticket?.photos ?? []}
+              imageSearchQuery={imageSearchQuery}
+              suggestContext={{
+                title: form.title || ticket?.title_en || "",
+                context: form.context,
+                situation: form.situation || (ticket?.description_en ?? "").slice(0, 400),
+                tags: form.tags,
+              }}
+            />
+          </Card>
+
           {ticket && (
             <Collapsible className="surface-card p-5">
               <CollapsibleTrigger className="flex w-full items-center gap-3 text-left">
@@ -167,7 +202,7 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
           )}
 
           <Card
-            n={1}
+            n={nextSection()}
             title={t("learn.fSituation")}
             action={
               <Button size="sm" variant="outline" className="border-ai-border bg-ai text-ai-foreground hover:bg-ai/70" onClick={runDraft} disabled={draft.isPending}>
@@ -182,12 +217,36 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="l-ctx" className="flex items-center gap-1.5">{t("learn.fContext")} <AiMark field="context" /></Label>
-                  <Textarea id="l-ctx" rows={3} value={form.context} onChange={(e) => set("context", e.target.value)} />
+                  <Label className="flex items-center gap-1.5">
+                    {t("learn.fContext")} <AiMark field="context" />
+                  </Label>
+                  <p className="text-xs text-muted-foreground">{t("learn.pointsHint")}</p>
+                  {parseLearningPoints(form.context, CONTEXT_POINT_SLOTS).map((p, i) => (
+                    <Input
+                      key={`ctx-${i}`}
+                      aria-label={`${t("learn.fContext")} ${i + 1}`}
+                      placeholder={t("learn.pointPlaceholder", { n: i + 1 })}
+                      value={p}
+                      className="border-l-4 border-l-seaglass"
+                      onChange={(e) => setPointField("context", CONTEXT_POINT_SLOTS, i, e.target.value)}
+                    />
+                  ))}
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="l-sit" className="flex items-center gap-1.5">{t("learn.fSituation")} <AiMark field="situation" /></Label>
-                  <Textarea id="l-sit" rows={3} value={form.situation} onChange={(e) => set("situation", e.target.value)} />
+                  <Label className="flex items-center gap-1.5">
+                    {t("learn.fSituation")} <AiMark field="situation" />
+                  </Label>
+                  <p className="text-xs text-muted-foreground">{t("learn.pointsHint")}</p>
+                  {parseLearningPoints(form.situation, SITUATION_POINT_SLOTS).map((p, i) => (
+                    <Input
+                      key={`sit-${i}`}
+                      aria-label={`${t("learn.fSituation")} ${i + 1}`}
+                      placeholder={t("learn.pointPlaceholder", { n: i + 1 })}
+                      value={p}
+                      className="border-l-4 border-l-primary/40"
+                      onChange={(e) => setPointField("situation", SITUATION_POINT_SLOTS, i, e.target.value)}
+                    />
+                  ))}
                 </div>
               </div>
               <div className="grid gap-4 md:grid-cols-2">
@@ -242,7 +301,7 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
             </div>
           </Card>
 
-          <Card n={2} title={t("learn.precedents")}>
+          <Card n={nextSection()} title={t("learn.precedents")}>
             <p className="mb-3 text-sm text-muted-foreground">{t("learn.precedentsHint")}</p>
             {form.precedent_incidents.length === 0 ? (
               <p className="text-sm text-muted-foreground">—</p>
@@ -279,47 +338,7 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
             )}
           </Card>
 
-          {(sourceTicketId || form.industry_news.length > 0) && (
-            <Card n={3} title={t("learn.industryNews")}>
-              <p className="mb-3 text-sm text-muted-foreground">{t("learn.industryNewsHint")}</p>
-              {form.industry_news.length === 0 ? (
-                <p className="text-sm text-muted-foreground">—</p>
-              ) : (
-                <ul className="space-y-3">
-                  {form.industry_news.map((item, i) => (
-                    <li key={`${item.url}-${i}`} className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-muted-foreground">{item.source_name}</span>
-                        <AiMark field="industry_news" />
-                      </div>
-                      <p className="mt-1 font-semibold leading-snug">{item.title}</p>
-                      <p className="mt-2 text-muted-foreground">{item.summary}</p>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                      >
-                        {t("learn.industryNewsRead")}
-                        <ExternalLink className="size-3.5" aria-hidden />
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          )}
-
-          <Card n={sourceTicketId || form.industry_news.length > 0 ? 4 : 3} title={t("learn.media")}>
-            <MediaUploader
-              value={form.media}
-              onChange={(m) => set("media", m)}
-              ticketPhotos={ticket?.photos ?? []}
-              imageSearchQuery={imageSearchQuery}
-            />
-          </Card>
-
-          <Card n={sourceTicketId || form.industry_news.length > 0 ? 5 : 4} title={t("learn.audienceLabel")}>
+          <Card n={nextSection()} title={t("learn.audienceLabel")}>
             <div className="grid gap-2 md:grid-cols-3">
               {(["same_vessel", "selected", "all"] as const).map((m) => (
                 <button
@@ -373,7 +392,7 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
             </div>
           </Card>
 
-          <Card n={sourceTicketId || form.industry_news.length > 0 ? 6 : 5} title={t("learn.priorityLabel")}>
+          <Card n={nextSection()} title={t("learn.priorityLabel")}>
             <div className="grid gap-2 md:grid-cols-2">
               {(["normal", "urgent"] as const).map((p) => (
                 <button

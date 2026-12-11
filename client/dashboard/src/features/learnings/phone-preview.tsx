@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Check, ExternalLink, Siren, X } from "lucide-react";
 import { mediaUrl } from "@/api/config";
 import type { LearningInput } from "@/api/types";
+import { learningPointLines } from "@/lib/learning-points";
 import { cn } from "@/lib/utils";
 
 /** 360px frame mirroring how the crew app renders a microlearning card. */
@@ -35,26 +36,19 @@ export function PhonePreview({ value }: { value: LearningInput }) {
                 ))}
               </div>
               <h3 className="text-lg font-semibold leading-snug">{value.title || "—"}</h3>
-              {value.context && <p className="text-xs text-muted-foreground">{value.context}</p>}
-              {value.situation && <p className="text-sm">{value.situation}</p>}
-              {value.industry_news.length > 0 && (
-                <div className="rounded-xl border border-dashed border-lavender/40 bg-lavender-soft/50 p-3">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t("learn.industryNews")}</div>
-                  <ul className="space-y-2">
-                    {value.industry_news.slice(0, 2).map((item, i) => (
-                      <li key={`${item.url}-${i}`} className="rounded-lg bg-card p-2 text-xs shadow-[var(--shadow-soft)]">
-                        <p className="font-semibold leading-snug">{item.title}</p>
-                        {item.summary && item.summary !== item.title && (
-                          <p className="mt-1 line-clamp-2 text-muted-foreground">{item.summary}</p>
-                        )}
-                        <span className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-semibold text-primary">
-                          {t("learn.industryNewsRead")}
-                          <ExternalLink className="size-3" aria-hidden />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              {learningPointLines(value.context).length > 0 && (
+                <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                  {learningPointLines(value.context).map((line, i) => (
+                    <li key={`ctx-${i}`}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {learningPointLines(value.situation).length > 0 && (
+                <ul className="list-disc space-y-1 pl-4 text-sm">
+                  {learningPointLines(value.situation).map((line, i) => (
+                    <li key={`sit-${i}`}>{line}</li>
+                  ))}
+                </ul>
               )}
               {value.precedent_incidents.length > 0 && (
                 <div className="rounded-xl border border-dashed border-primary/30 bg-primary-soft/40 p-3">

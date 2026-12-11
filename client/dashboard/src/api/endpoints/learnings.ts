@@ -1,7 +1,7 @@
 import { USE_MOCK } from "../config";
 import { request } from "../client";
 import { mock } from "../mock/db";
-import type { Learning, LearningDraft, LearningInput, MediaItem } from "../types";
+import type { Learning, LearningDraft, LearningInput, MediaGenerateResponse, MediaItem } from "../types";
 
 // GET /learnings
 export async function listLearnings(): Promise<Learning[]> {
@@ -28,6 +28,36 @@ export function createLearning(input: LearningInput): Promise<Learning> {
 // PATCH /learnings/{id}
 export function updateLearning(id: string, patch: Partial<Learning>): Promise<Learning> {
   return USE_MOCK ? mock.patchLearning(id, patch) : request("PATCH", `/learnings/${id}`, { body: patch });
+}
+
+// POST /learnings/media/generate
+export async function generateLearningMedia(input: {
+  title?: string;
+  context?: string;
+  situation?: string;
+  tags?: Record<string, string | undefined>;
+  count?: number;
+  /** Stability-only key-values (API key must be in shore .env: STABILITY_AI_API_KEY) */
+  stability_options?: Record<string, string | number | undefined>;
+}): Promise<MediaGenerateResponse> {
+  if (USE_MOCK) {
+    const ts = Date.now();
+    return {
+      items: [0, 1, 2].map((i) => ({
+        id: `mock-gemini-${ts}-${i}`,
+        kind: "image" as const,
+        url: `https://picsum.photos/seed/beacon-${ts}-${i}/1280/720`,
+        bytes: 320_000,
+        primary: false,
+        origin: "gemini-image",
+      })),
+      model: "gemini/mock",
+      ai_generated: true,
+      available: true,
+      generated_at: new Date().toISOString(),
+    };
+  }
+  return request("POST", "/learnings/media/generate", { body: input });
 }
 
 // POST /learnings/{id}/media (multipart)
