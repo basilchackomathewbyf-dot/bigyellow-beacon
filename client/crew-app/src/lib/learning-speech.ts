@@ -1,6 +1,6 @@
 import { normalizeCrewLanguage } from "@/lib/languages";
 import { learningPointLines } from "@/lib/learning-points";
-import { stopGeminiAudioPlayback } from "@/lib/learning-speech-store";
+import { setLessonSpeakingId, stopGeminiAudioPlayback } from "@/lib/learning-speech-store";
 import type { Learning } from "@/api/types";
 
 /** BCP-47 tags for speechSynthesis (best-effort per crew language code). */
@@ -57,6 +57,12 @@ export function stopSpeech(): void {
   speakGeneration += 1;
   stopGeminiAudioPlayback();
   if (canUseSpeechSynthesis()) window.speechSynthesis.cancel();
+}
+
+/** Stop TTS / lesson audio and clear UI speaking state (e.g. on navigate away). */
+export function stopLessonReadAloud(): void {
+  stopSpeech();
+  setLessonSpeakingId(null);
 }
 
 function scoreVoice(voice: SpeechSynthesisVoice, langTag: string): number {

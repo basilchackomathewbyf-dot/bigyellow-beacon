@@ -71,6 +71,54 @@ def get_user_name(user: Any) -> str:
     return "Shore Safety Team"
 
 
+_AUDIO_EXTENSIONS = (".webm", ".wav", ".mp3", ".ogg", ".m4a", ".aac", ".flac")
+
+
+def _media_ref_is_audio(ref: Any) -> bool:
+    if isinstance(ref, dict):
+        m_type = str(ref.get("type") or "").lower()
+        m_ct = str(ref.get("content_type") or "").lower()
+        m_fn = str(ref.get("filename") or "").lower()
+        m_url = str(ref.get("url") or "").lower()
+        if m_type == "audio" or m_ct.startswith("audio/"):
+            return True
+        if any(m_fn.endswith(ext) for ext in _AUDIO_EXTENSIONS):
+            return True
+        if "_audio" in m_fn or "/audio" in m_url:
+            return True
+        if any(m_url.endswith(ext) for ext in _AUDIO_EXTENSIONS):
+            return True
+        return False
+    if isinstance(ref, str):
+        lower = ref.lower()
+        return any(lower.endswith(ext) for ext in _AUDIO_EXTENSIONS) or "_audio" in lower
+    return False
+
+
+def _split_ticket_media_refs(
+    media_refs: Any,
+    stored_audio_url: Optional[str] = None,
+) -> tuple[List[str], Optional[str]]:
+    """Photos for gallery / hero pickers; voice notes are not images."""
+    photos: List[str] = []
+    audio_url = stored_audio_url
+    for m in media_refs or []:
+        if _media_ref_is_audio(m):
+            if not audio_url:
+                if isinstance(m, dict):
+                    audio_url = m.get("url")
+                elif isinstance(m, str):
+                    audio_url = m
+            continue
+        if isinstance(m, dict):
+            url = m.get("url")
+            if url:
+                photos.append(url)
+        elif isinstance(m, str):
+            photos.append(m)
+    return photos, audio_url
+
+
 def serialize_shore_ticket(t: TicketModel, db: Session) -> Dict[str, Any]:
     """
     Serializes a ticket model into the exact rich JSON structure required by
@@ -107,15 +155,8 @@ def serialize_shore_ticket(t: TicketModel, db: Session) -> Dict[str, Any]:
     vessel_prefix = (t.vessel_id.replace("v-", "").replace("MV-", "").replace("-", "")[:4]).upper() or "CORA"
     ticket_no = action_dict.get("ticket_no") or f"BCN-{vessel_prefix}-{num_part.zfill(4)}"
 
-    # Parse photos
-    photos = []
-    for m in (t.media_refs or []):
-        if isinstance(m, dict):
-            url = m.get("url")
-            if url:
-                photos.append(url)
-        elif isinstance(m, str):
-            photos.append(m)
+    stored_audio = action_dict.get("audio_url") if isinstance(action_dict, dict) else None
+    photos, audio_url = _split_ticket_media_refs(t.media_refs, stored_audio_url=stored_audio)
 
     # Format actions
     formatted_actions = []
@@ -157,6 +198,7 @@ def serialize_shore_ticket(t: TicketModel, db: Session) -> Dict[str, Any]:
         "severity": t.severity,
         "immediate_action": t.immediate_action,
         "photos": photos,
+        "audio_url": audio_url,
         "onboard_status": obs,
         "shore_status": t.shore_status,
         "onboard_actions": formatted_actions,

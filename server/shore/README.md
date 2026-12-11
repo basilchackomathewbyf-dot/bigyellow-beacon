@@ -47,8 +47,8 @@ and can fall back to Vertex AI Gemini or a Google AI Studio API key when configu
 |---|---|
 | `auto` (default) | Ollama first; then Vertex/Gemini if configured; deterministic fallback last |
 | `ollama` | Local Ollama only (`gemma3n:e4b` + `embeddinggemma`) |
-| `vertex` | Vertex AI Gemini (`GOOGLE_CLOUD_PROJECT` + ADC / service account) |
-| `gemini` | Google AI Studio (`GEMINI_API_KEY`) |
+| `vertex` | Vertex AI Gemini only (`GOOGLE_CLOUD_PROJECT` + ADC); no Ollama fallback |
+| `gemini` | Google AI Studio (`GEMINI_API_KEY`) only; no Ollama fallback |
 
 ### Required Ollama models (when using `auto`/`ollama`)
 ```bash

@@ -7,7 +7,7 @@ import {
   buildLessonSpeechChunks,
   canUseSpeechSynthesis,
   speakChunks,
-  stopSpeech,
+  stopLessonReadAloud,
 } from "@/lib/learning-speech";
 import {
   getLessonSpeakingId,
@@ -21,8 +21,7 @@ export function useLessonReadAloud() {
   const speakingId = useLessonSpeakingId();
 
   const stop = useCallback(() => {
-    stopSpeech();
-    setLessonSpeakingId(null);
+    stopLessonReadAloud();
   }, []);
 
   const read = useCallback(

@@ -408,7 +408,16 @@ def test_crew_talk_reports_audio_and_photos(monkeypatch):
 
     async def _fake_transcribe(*_a, **_k):
         return "Slipped on hydraulic oil near deck crane 2, no injury."
+
+    async def _fake_describe(*_a, **_k):
+        return "Oil slick on deck plating next to crane pedestal."
+
+    async def _fake_validate(*_a, **_k):
+        return None
+
     monkeypatch.setattr(ai_gateway, "transcribe_audio", _fake_transcribe)
+    monkeypatch.setattr(ai_gateway, "describe_hazard_photos", _fake_describe)
+    monkeypatch.setattr(ai_gateway, "validate_near_miss_report", _fake_validate)
     # 1. Login as crew
     login_res = client.post("/auth/login", json={"username": "crew", "password": "1234"})
     assert login_res.status_code == 200

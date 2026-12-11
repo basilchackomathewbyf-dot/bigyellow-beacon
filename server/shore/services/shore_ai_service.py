@@ -4,8 +4,8 @@ Shore AI Service (provider-aware copilot intelligence)
 Backend resolution (SHORE_AI_BACKEND):
 - "auto"   -> local Ollama first; Vertex/Gemini cloud if configured; deterministic fallback last
 - "ollama" -> local Ollama only (gemma3n:e4b on the VM); deterministic fallback
-- "vertex" -> Vertex AI Gemini via google-genai (GOOGLE_CLOUD_PROJECT + ADC); deterministic fallback
-- "gemini" -> Google AI Studio API key via google-genai; deterministic fallback
+- "vertex" -> Vertex AI Gemini only (GOOGLE_CLOUD_PROJECT + ADC); deterministic fallback on ticket analysis only
+- "gemini" -> Google AI Studio API key only; no Ollama fallback when this backend is selected
 
 Rules:
 - NEVER send reporter_ref or crew identifiers in prompts.
@@ -61,21 +61,49 @@ class LearningRelevanceSchema(BaseModel):
 
 
 class LearningDraftSchema(BaseModel):
-    title: str = Field(..., description="Concise learning campaign title")
+    title: str = Field(..., description="Concise learning campaign title specific to this near-miss")
     summary: str = Field(..., description="One short headline for the lesson")
     context_points: list[str] = Field(
         ...,
-        description="2–3 bullet points: why this matters, fleet pattern, or risk (no paragraphs)",
+        description="2–3 bullet points: why it matters / fleet risk (no paragraphs)",
         min_length=2,
         max_length=4,
     )
     situation_points: list[str] = Field(
         ...,
-        description="2–4 bullet points: what happened pattern, hazard, and what crew should notice",
+        description="2–4 bullet points: what happened pattern, hazard cues, what to watch for",
         min_length=2,
         max_length=5,
     )
-    suggested_topics: list[str] = Field(default_factory=list, description="3 related topic tags for tool/area/situation")
+    do_points: list[str] = Field(
+        ...,
+        description="Exactly 3 Do actions for THIS near-miss",
+        min_length=3,
+        max_length=3,
+    )
+    dont_points: list[str] = Field(
+        ...,
+        description="Exactly 3 Don't actions for THIS near-miss",
+        min_length=3,
+        max_length=3,
+    )
+    tag_tool: str = Field(..., description="Equipment or system involved")
+    tag_area: str = Field(..., description="On-board location or zone")
+    tag_situation: str = Field(..., description="Operational situation")
+    check_questions: list[LearningCheckQuestionSchema] = Field(
+        ...,
+        description="Exactly 3 comprehension questions about THIS lesson",
+        min_length=3,
+        max_length=3,
+    )
+
+
+class LearningDraftUnavailableError(RuntimeError):
+    """Raised when no AI backend can draft a microlearning (never invent canned copy)."""
+
+    def __init__(self, message: str, *, cause: Optional[str] = None):
+        self.cause = cause
+        super().__init__(message)
 
 
 class AnchorWeekSchema(BaseModel):
@@ -138,12 +166,16 @@ def _gemini_client():
         return _gemini_client_cached
     from services.gemini_client_factory import create_genai_client
 
-    _gemini_client_cached = create_genai_client(timeout_ms=20_000)
+    _gemini_client_cached = create_genai_client(timeout_ms=90_000)
     return _gemini_client_cached
+
+
+_LAST_CLOUD_ERROR: Optional[str] = None
 
 
 def _gemini_generate_json(prompt: str, schema, temperature: float = 0.2) -> Optional[str]:
     """Calls Gemini (Vertex or AI Studio) with a JSON response schema. Returns raw JSON text or None."""
+    global _LAST_CLOUD_ERROR
     try:
         from google.genai import types
 
@@ -157,8 +189,10 @@ def _gemini_generate_json(prompt: str, schema, temperature: float = 0.2) -> Opti
                 temperature=temperature,
             ),
         )
+        _LAST_CLOUD_ERROR = None
         return response.text
     except Exception as e:
+        _LAST_CLOUD_ERROR = str(e)
         logger.error("Gemini/Vertex call failed: %s", e)
         return None
 
@@ -167,38 +201,50 @@ def _cloud_configured() -> bool:
     return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
 
 
-def _generate_structured(prompt: str, schema, temperature: float = 0.2):
+def _backend_chain() -> List[str]:
+    """Ordered AI backends for structured JSON generation."""
+    if SHORE_AI_BACKEND == "ollama":
+        return ["ollama"]
+    if SHORE_AI_BACKEND in ("vertex", "gemini"):
+        return ["cloud"]
+    return ["ollama", "cloud"]
+
+
+def _generate_structured(
+    prompt: str,
+    schema,
+    temperature: float = 0.2,
+):
     """
     Runs the prompt through the configured backend chain.
-    Returns (validated_schema_instance, model_label) or (None, None).
+    Returns (validated_schema_instance, model_label, last_error) — last two may be None.
     """
-    backends: List[str]
-    if SHORE_AI_BACKEND == "ollama":
-        backends = ["ollama"]
-    elif SHORE_AI_BACKEND in ("vertex", "gemini"):
-        backends = ["cloud"]
-    else:  # auto
-        backends = ["ollama", "cloud"]
-
-    for backend in backends:
+    last_error: Optional[str] = None
+    for backend in _backend_chain():
         if backend == "ollama":
             raw = _ollama_generate_json(prompt, temperature=temperature)
             model_label = f"ollama/{OLLAMA_STRUCTURE_MODEL}"
+            if not raw:
+                last_error = last_error or f"Ollama ({OLLAMA_STRUCTURE_MODEL}) unavailable"
         else:
             if not _cloud_configured():
+                last_error = last_error or "Gemini/Vertex not configured"
                 continue
             raw = _gemini_generate_json(prompt, schema, temperature=temperature)
             model_label = ("gemini/" if GEMINI_API_KEY else "vertex/") + GEMINI_MODEL
+            if not raw:
+                last_error = _LAST_CLOUD_ERROR or last_error or "Gemini/Vertex call failed"
         if not raw:
             continue
         try:
             parsed = schema.model_validate(json.loads(raw))
-            return parsed, model_label
+            return parsed, model_label, None
         except (json.JSONDecodeError, ValidationError) as e:
+            last_error = f"{model_label} invalid JSON: {e}"
             logger.warning("%s returned invalid JSON for %s: %s", model_label, schema.__name__, e)
             continue
 
-    return None, None
+    return None, None, last_error
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +284,7 @@ Return ONLY valid JSON matching this schema exactly:
 """
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    parsed, model_label = _generate_structured(sanitized_prompt, TicketAnalysisSchema, temperature=0.2)
+    parsed, model_label, _err = _generate_structured(sanitized_prompt, TicketAnalysisSchema, temperature=0.2)
     if parsed:
         return {
             "model": model_label,
@@ -291,17 +337,26 @@ def generate_learning_draft(
     industry_news: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Drafts a concise 1-page maritime micro-learning.
+    Drafts a concise 1-page maritime micro-learning from the near-miss only.
     Never sends reporter_ref or personal crew identifiers.
-    Returns {title, summary, body, suggested_topics, model, generated_at}.
+    Never returns canned/hardcoded lesson copy — raises LearningDraftUnavailableError if AI fails.
     """
     schema_hint = json.dumps(
         {
             "title": "string",
             "summary": "string",
-            "context_points": ["string", "string", "string"],
-            "situation_points": ["string", "string", "string", "string"],
-            "suggested_topics": ["string", "string", "string"],
+            "context_points": ["string", "string"],
+            "situation_points": ["string", "string", "string"],
+            "do_points": ["string", "string", "string"],
+            "dont_points": ["string", "string", "string"],
+            "tag_tool": "string",
+            "tag_area": "string",
+            "tag_situation": "string",
+            "check_questions": [
+                {"q": "string", "options": ["a", "b", "c"], "answer_index": 1},
+                {"q": "string", "options": ["a", "b", "c"], "answer_index": 0},
+                {"q": "string", "options": ["a", "b", "c"], "answer_index": 2},
+            ],
         }
     )
     news_block = ""
@@ -314,64 +369,56 @@ def generate_learning_draft(
             lines.append(f"- [{src}] {headline}: {summary}")
         if lines:
             news_block = f"""
-Ship-relevant industry headlines (shown separately to crew as 1–2 line cards — do not copy verbatim):
+Ship-relevant industry headlines (shown separately to crew — do not copy verbatim into bullets):
 {chr(10).join(lines)}
-If useful, weave at most one short sentence in the body tying the lesson to current fleet focus. Do not add a news section in the body.
 """
 
     prompt = f"""
-You are the BigYellow Beacon fleet safety campaign writer. Draft a concise 1-page maritime
-micro-learning for seafarers, written in plain English suitable for a multinational crew.
+You are the BigYellow Beacon fleet safety campaign writer. Create a brand-new microlearning
+lesson for merchant-ship crew from THIS near-miss only. Write every field from scratch.
 
-Topic: {topic or 'derive a suitable topic from the incident context'}
-Incident Context (anonymized fleet near-miss): {incident_context}
-Key Safety Action: {key_safety_action}
+NEAR-MISS FACTS (anonymized — use these; do not invent a different incident):
+{incident_context}
+
+Hazard / topic hint: {topic or "derive from the facts"}
+Immediate action already taken (if any): {key_safety_action or "none recorded"}
 {news_block}
-Requirements:
-- Title: short and action-oriented.
-- Summary: one short headline (max 120 chars).
-- context_points: 2–3 concise bullets (why it matters / fleet risk). No paragraphs; each bullet max ~20 words.
-- situation_points: 2–4 concise bullets (what happened pattern, hazard cues, what to watch for). No paragraphs.
-- suggested_topics: 3 short tags for tool, area, situation.
+
+Write crew-facing lesson content (not a restatement of form fields):
+- title: short, action-oriented, specific to what nearly went wrong (never a bare hazard code like "mooring").
+- summary: one headline ≤120 characters.
+- context_points: 2–3 bullets — why this matters / fleet risk. Plain sentences. Do NOT start with "Hazard:" or "Location:".
+- situation_points: 2–4 bullets — what happened / cues to watch. Paraphrase the near-miss; do not paste the raw facts block.
+- do_points: exactly 3 imperative safe actions for THIS hazard.
+- dont_points: exactly 3 unsafe choices to avoid for THIS hazard.
+- tag_tool / tag_area / tag_situation: short labels from the facts (equipment, place, situation).
+- check_questions: exactly 3 multiple-choice questions about THIS lesson; each has 3 options and answer_index 0–2.
 - Never include crew names, ranks, vessel names, or personal identifiers.
+- Never reuse hydraulic-leak, crane, or other unrelated boilerplate.
 
 Return ONLY valid JSON matching this schema exactly:
 {schema_hint}
 """
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    parsed, model_label = _generate_structured(prompt, LearningDraftSchema, temperature=0.4)
-    if parsed:
-        result = parsed.model_dump()
-        result["model"] = model_label
-        result["generated_at"] = now_iso
-        return result
-
-    logger.info("All AI backends unavailable for learning draft; using deterministic fallback")
-    industry_note = ""
-    if industry_news:
-        n0 = industry_news[0]
-        industry_note = (
-            f"\n\nFleet focus: {n0.get('title', '')} — {((n0.get('summary') or '')[:120])}"
+    parsed, model_label, last_error = _generate_structured(
+        prompt,
+        LearningDraftSchema,
+        temperature=0.35,
+    )
+    if not parsed:
+        detail = last_error or "No AI backend returned a valid learning draft"
+        raise LearningDraftUnavailableError(
+            "Could not draft microlearning with AI. "
+            "Check GEMINI_API_KEY, GEMINI_MODEL, and API quota or retry later. "
+            f"Detail: {detail}",
+            cause=detail,
         )
-    return {
-        "title": topic or "Hydraulic Line Pre-Operation Lockout Protocol",
-        "summary": "Isolate hydraulics before you open a pressurised line.",
-        "context_points": [
-            "Pressurised fluid can inject through skin with little visible warning.",
-            "Similar near-misses often start with a small weep at a fitting.",
-            f"Fleet focus: {key_safety_action[:80]}" if key_safety_action else "Routine inspections catch leaks early.",
-        ][:3],
-        "situation_points": [
-            incident_context[:100] if incident_context else "Crew found leakage during routine rounds.",
-            "Work continued briefly instead of stopping to isolate the circuit.",
-            "Secondary barrier sleeves or guards were missing or loose.",
-            (industry_note.replace("\n", " ").strip()[:100] if industry_note else "Treat any weep as stop-work until verified safe."),
-        ][:4],
-        "suggested_topics": ["Hydraulics", "Lockout/Tagout", "Deck Safety"],
-        "model": "deterministic-fallback",
-        "generated_at": now_iso,
-    }
+
+    result = parsed.model_dump()
+    result["model"] = model_label
+    result["generated_at"] = now_iso
+    return result
 
 
 def assess_learning_relevance(
@@ -400,86 +447,39 @@ Flag relevant=false when the draft is generic filler, unrelated, or contradicts 
 Return ONLY JSON matching:
 {schema_hint}
 """
-    parsed, model_label = _generate_structured(prompt, LearningRelevanceSchema, temperature=0.2)
+    parsed, model_label, _err = _generate_structured(prompt, LearningRelevanceSchema, temperature=0.2)
     if parsed:
         return {
             "relevant": bool(parsed.relevant),
             "reason": parsed.reason,
             "model": model_label,
         }
-    lower_ctx = incident_context.lower()
-    title_l = title.lower()
-    if title_l and any(w in title_l for w in lower_ctx.split()[:8] if len(w) > 4):
-        return {"relevant": True, "reason": "Title overlaps incident keywords.", "model": "heuristic"}
     return {
         "relevant": True,
-        "reason": "Could not verify automatically — review the draft before publishing.",
-        "model": "heuristic",
+        "reason": "Relevance check skipped — AI unavailable; review the draft before publishing.",
+        "model": "unavailable",
     }
 
 
-def generate_learning_check_questions(
-    title: str,
-    context: str,
-    situation: str,
-    do_points: Optional[List[str]] = None,
-) -> List[Dict[str, Any]]:
-    """Three multiple-choice checks tied to the lesson body."""
-    dos = "\n".join(f"- {d}" for d in (do_points or [])[:4])
-    schema_hint = json.dumps(
-        {
-            "questions": [
-                {"q": "string", "options": ["a", "b", "c"], "answer_index": 1},
-            ]
-        }
-    )
-    prompt = f"""
-Write exactly 3 multiple-choice comprehension questions for this shipboard microlearning.
-Each question must have exactly 3 answer options and one correct answer_index (0-based).
-Questions must test understanding of the lesson — not trivia unrelated to safety actions.
-
-Title: {title}
-Context:
-{context[:600]}
-Situation:
-{situation[:600]}
-Do points:
-{dos}
-
-Return ONLY JSON matching:
-{schema_hint}
-"""
-    parsed, model_label = _generate_structured(prompt, LearningCheckQuizSchema, temperature=0.35)
-    if parsed:
-        out: List[Dict[str, Any]] = []
-        for q in parsed.questions[:3]:
-            opts = [str(o).strip() for o in q.options if str(o).strip()][:3]
-            if len(opts) < 3 or not q.q.strip():
-                continue
-            idx = max(0, min(int(q.answer_index), len(opts) - 1))
-            out.append({"q": q.q.strip(), "options": opts, "answer_index": idx})
-        if len(out) >= 3:
-            return out[:3]
-        del model_label
-
-    base_q = title or "this lesson"
-    return [
-        {
-            "q": f"What is the main hazard focus of “{base_q[:80]}”?",
-            "options": ["Routine housekeeping", "The hazard described in the lesson", "Passenger services"],
-            "answer_index": 1,
-        },
-        {
-            "q": "Before you act, what should you verify first?",
-            "options": ["Speed of the job", "Isolation / controls / supervisor awareness", "Meal break timing"],
-            "answer_index": 1,
-        },
-        {
-            "q": "When unsure during similar work, what is the safest choice?",
-            "options": ["Keep going and report later", "Stop work and make the area safe", "Ask a friend to guess"],
-            "answer_index": 1,
-        },
-    ]
+def normalize_draft_check_questions(raw: Any) -> List[Dict[str, Any]]:
+    """Validate AI check_questions; empty list if unusable (caller must not invent replacements)."""
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw[:3]:
+        if not isinstance(item, dict):
+            continue
+        q = str(item.get("q") or "").strip()
+        opts = [str(o).strip() for o in (item.get("options") or []) if str(o).strip()][:3]
+        if not q or len(opts) < 3:
+            continue
+        try:
+            idx = int(item.get("answer_index", 0))
+        except (TypeError, ValueError):
+            idx = 0
+        idx = max(0, min(idx, len(opts) - 1))
+        out.append({"q": q, "options": opts, "answer_index": idx})
+    return out if len(out) >= 3 else []
 
 
 # ---------------------------------------------------------------------------
@@ -517,7 +517,7 @@ Return ONLY valid JSON matching this schema exactly (cards must contain exactly 
 {schema_hint}
 """
 
-    parsed, model_label = _generate_structured(prompt, AnchorWeekSchema, temperature=0.5)
+    parsed, model_label, _err = _generate_structured(prompt, AnchorWeekSchema, temperature=0.5)
     if parsed and len(parsed.cards) >= 7:
         return [
             {

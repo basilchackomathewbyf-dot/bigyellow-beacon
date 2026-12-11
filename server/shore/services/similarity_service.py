@@ -1,22 +1,30 @@
 """
 Precedent Accident & Incident Similarity Service
-Searches over existing Tickets and historical Accident Investigation Corpus:
-Sources: MAIB, IMO, USCG, BEA-MER.
-Ranking: embeddinggemma cosine similarity (local Ollama) with keyword-overlap fallback.
-Corpus embeddings are computed lazily and cached in the JSON `embedding` column.
+Searches accident investigation corpus (MAIB, IMO, USCG, BEA-MER) and fleet tickets.
+Learning precedents: keyword + hazard-type match against the near-miss — no embeddings.
 """
 
-import math
 import logging
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from db_models import AccidentCorpusModel, TicketModel
-from services.shore_ai_service import embed_text
 
 logger = logging.getLogger("shore.similarity")
 
-# Max historical tickets embedded per request (on-the-fly, not persisted)
-MAX_TICKETS_EMBEDDED = 50
+MAX_TICKETS_SCANNED = 50
+
+# Shore ticket hazard_type → best-fit corpus investigations.
+HAZARD_CORPUS_AFFINITY: Dict[str, List[str]] = {
+    "mooring": ["USCG-2020-04"],
+    "enclosed_space": ["IMO-2022-14"],
+    "fire": ["MAIB-2021-09"],
+    "machinery": ["MAIB-2021-09"],
+    "electrical": ["MAIB-2021-09"],
+    "chemical": ["MAIB-2021-09"],
+    "crane_lifting": ["MAIB-2021-09"],
+    "slip_trip_fall": ["BEA-MER-2023-02"],
+    "other": [],
+}
 
 ACCIDENT_SEED_DATA = [
     {
@@ -102,34 +110,69 @@ def compute_keyword_similarity(text1: str, keywords: List[str]) -> float:
     return min(1.0, matches / max(1, len(keywords)) * 2.0)
 
 
-def _cosine(a: List[float], b: List[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return dot / (na * nb)
+def _norm_hazard(hazard_type: Optional[str]) -> str:
+    return (hazard_type or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
-def _corpus_text(item: AccidentCorpusModel) -> str:
-    return " ".join(
-        filter(None, [item.title, item.hazard_domain, item.precursor_pattern, item.key_safety_action])
-    )
+def _score_corpus_match(
+    query_text: str,
+    item: AccidentCorpusModel,
+    *,
+    hazard_type: Optional[str] = None,
+) -> float:
+    kw = item.similarity_keywords or []
+    score = compute_keyword_similarity(query_text, kw)
+    blob = " ".join(
+        filter(
+            None,
+            [
+                item.title,
+                item.hazard_domain,
+                item.precursor_pattern,
+                item.key_safety_action,
+                " ".join(kw),
+            ],
+        )
+    ).lower()
+    query_lower = query_text.lower().replace("_", " ")
+    for token in set(query_lower.split()):
+        if len(token) >= 4 and token in blob:
+            score += 0.12
+    ht = _norm_hazard(hazard_type)
+    if ht:
+        if item.id in HAZARD_CORPUS_AFFINITY.get(ht, []):
+            score += 0.55
+        ht_words = ht.replace("_", " ").split()
+        if any(w in blob for w in ht_words if len(w) >= 4):
+            score += 0.25
+    return min(1.0, score)
 
 
-def _get_corpus_embedding(db: Session, item: AccidentCorpusModel) -> Optional[List[float]]:
-    """Returns a cached corpus embedding, computing and persisting it if missing/zeroed."""
-    emb = item.embedding
-    if isinstance(emb, list) and emb and any(v != 0.0 for v in emb):
-        return emb
-    emb = embed_text(_corpus_text(item))
-    if emb:
-        item.embedding = emb
-        db.commit()
-    return emb
+def build_precedent_search_query(
+    *,
+    incident_context: str,
+    topic: str = "",
+    key_safety_action: str = "",
+    hazard_type: Optional[str] = None,
+    location_on_board: Optional[str] = None,
+    title: Optional[str] = None,
+    description: Optional[str] = None,
+) -> str:
+    parts = [
+        (incident_context or "").strip(),
+        (topic or "").strip(),
+        (title or "").strip(),
+        (description or "").strip()[:400],
+        (key_safety_action or "").strip(),
+        (location_on_board or "").strip(),
+    ]
+    ht = _norm_hazard(hazard_type)
+    if ht:
+        parts.append(f"hazard type {ht.replace('_', ' ')}")
+    return " ".join(p for p in parts if p).strip()
 
 
-def _corpus_result(item: AccidentCorpusModel, score: float, method: str) -> Dict[str, Any]:
+def _corpus_result(item: AccidentCorpusModel, score: float) -> Dict[str, Any]:
     return {
         "type": "accident_corpus",
         "id": item.id,
@@ -143,12 +186,11 @@ def _corpus_result(item: AccidentCorpusModel, score: float, method: str) -> Dict
         "casualty_outcome": item.casualty_outcome,
         "key_safety_action": item.key_safety_action,
         "similarity_score": round(score, 3),
-        "method": method,
+        "method": "content_match",
     }
 
 
 def corpus_report_url(source: str, report_code: str) -> str:
-    """Public investigation report landing page (not a deep link — corpus is reference only)."""
     _ = report_code
     s = (source or "").upper()
     if s == "MAIB":
@@ -162,18 +204,45 @@ def corpus_report_url(source: str, report_code: str) -> str:
     return "https://www.gov.uk/maib-reports"
 
 
+def _rank_corpus(
+    corpus_records: List[AccidentCorpusModel],
+    query_text: str,
+    *,
+    hazard_type: Optional[str] = None,
+    limit: int,
+) -> List[Dict[str, Any]]:
+    results: List[Dict[str, Any]] = []
+    for item in corpus_records:
+        score = _score_corpus_match(query_text, item, hazard_type=hazard_type)
+        if score < 0.15:
+            continue
+        results.append(_corpus_result(item, score))
+
+    if not results and hazard_type:
+        preferred = HAZARD_CORPUS_AFFINITY.get(_norm_hazard(hazard_type), [])
+        for item in corpus_records:
+            if item.id in preferred:
+                results.append(_corpus_result(item, 0.5))
+
+    results.sort(key=lambda x: x["similarity_score"], reverse=True)
+    return results[:limit]
+
+
 def find_corpus_precedents_for_learning(
     db: Session,
     query_text: str,
     limit: int = 3,
+    *,
+    hazard_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Rank accident-corpus records for a microlearning topic; shape for crew cards (no crew PII)."""
+    """Pick corpus investigations that match this near-miss for crew 'read more' cards."""
     if not (query_text or "").strip():
         return []
-    raw = find_similar_precedents(db, query_text.strip(), limit=max(limit, 5) + 5)
-    corpus_hits = [r for r in raw if r.get("type") == "accident_corpus"][:limit]
+    ensure_corpus_seeded(db)
+    corpus_records = db.query(AccidentCorpusModel).all()
+    hits = _rank_corpus(corpus_records, query_text.strip(), hazard_type=hazard_type, limit=limit)
     precedents: List[Dict[str, Any]] = []
-    for r in corpus_hits:
+    for r in hits:
         vessel = (r.get("vessel_type") or "").strip()
         domain = (r.get("hazard_domain") or "").strip()
         location = " · ".join(x for x in (vessel, domain) if x) or "At sea"
@@ -197,7 +266,7 @@ def find_corpus_precedents_for_learning(
     return precedents
 
 
-def _ticket_result(t: TicketModel, score: float, method: str) -> Dict[str, Any]:
+def _ticket_result(t: TicketModel, score: float) -> Dict[str, Any]:
     return {
         "type": "ticket",
         "id": t.id,
@@ -206,7 +275,7 @@ def _ticket_result(t: TicketModel, score: float, method: str) -> Dict[str, Any]:
         "hazard_type": t.hazard_type,
         "severity": t.severity,
         "similarity_score": round(score, 3),
-        "method": method,
+        "method": "content_match",
     }
 
 
@@ -214,57 +283,33 @@ def find_similar_precedents(
     db: Session,
     query_text: str,
     limit: int = 5,
+    *,
+    hazard_type: Optional[str] = None,
+    corpus_only: bool = False,
 ) -> List[Dict[str, Any]]:
-    """
-    Finds precedents from accident_corpus and similar tickets.
-    Preferred: embeddinggemma cosine similarity via local Ollama.
-    Fallback: keyword overlap when embeddings are unavailable.
-    """
+    """Corpus + optional fleet tickets ranked by keyword / hazard match."""
     ensure_corpus_seeded(db)
-
     corpus_records = db.query(AccidentCorpusModel).all()
-    tickets = db.query(TicketModel).order_by(TicketModel.created_at.desc()).limit(MAX_TICKETS_EMBEDDED).all()
+    results = _rank_corpus(
+        corpus_records,
+        query_text,
+        hazard_type=hazard_type,
+        limit=limit if corpus_only else limit + 5,
+    )
 
-    # ── Preferred path: embeddinggemma cosine similarity ────────────────────
-    query_emb = embed_text(query_text)
-    if query_emb:
-        results: List[Dict[str, Any]] = []
-        embedded_any = False
-
-        for item in corpus_records:
-            item_emb = _get_corpus_embedding(db, item)
-            if not item_emb:
-                continue
-            embedded_any = True
-            results.append(_corpus_result(item, _cosine(query_emb, item_emb), "embeddinggemma"))
-
+    if not corpus_only:
+        query_lower = query_text.lower()
+        tickets = db.query(TicketModel).order_by(TicketModel.created_at.desc()).limit(MAX_TICKETS_SCANNED).all()
         for t in tickets:
             if not (t.title and t.description):
                 continue
-            t_emb = embed_text(f"{t.title} {t.description}")
-            if not t_emb:
+            blob = f"{t.title} {t.description} {t.hazard_type or ''}".lower()
+            score = compute_keyword_similarity(query_text, [w for w in blob.split() if len(w) >= 5][:40])
+            if t.hazard_type and t.hazard_type.lower() in query_lower:
+                score = min(1.0, score + 0.35)
+            if score < 0.12:
                 continue
-            embedded_any = True
-            results.append(_ticket_result(t, _cosine(query_emb, t_emb), "embeddinggemma"))
-
-        if embedded_any:
-            results.sort(key=lambda x: x["similarity_score"], reverse=True)
-            return results[:limit]
-        logger.warning("Query embedded but no corpus/ticket embeddings available; using keyword fallback")
-
-    # ── Fallback path: keyword overlap ──────────────────────────────────────
-    results = []
-    for item in corpus_records:
-        kw = item.similarity_keywords or []
-        score = compute_keyword_similarity(f"{query_text}", kw)
-        if any(word in query_text.lower() for word in item.title.lower().split() if len(word) > 4):
-            score = min(1.0, score + 0.35)
-        results.append(_corpus_result(item, max(0.40, score), "keyword_overlap"))
-
-    for t in tickets:
-        if t.title and t.description:
-            score = 0.5 if (t.hazard_type and t.hazard_type.lower() in query_text.lower()) else 0.3
-            results.append(_ticket_result(t, score, "keyword_overlap"))
+            results.append(_ticket_result(t, score))
 
     results.sort(key=lambda x: x["similarity_score"], reverse=True)
     return results[:limit]

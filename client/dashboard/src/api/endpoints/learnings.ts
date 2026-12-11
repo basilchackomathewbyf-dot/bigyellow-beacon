@@ -1,5 +1,5 @@
 import { USE_MOCK } from "../config";
-import { request } from "../client";
+import { ApiError, request } from "../client";
 import { mock } from "../mock/db";
 import type { Learning, LearningDraft, LearningInput, MediaGenerateResponse, MediaItem } from "../types";
 
@@ -15,9 +15,39 @@ export function getLearning(id: string): Promise<Learning> {
   return USE_MOCK ? mock.getLearning(id) : request("GET", `/learnings/${id}`);
 }
 
-// POST /learnings/draft
-export function draftLearning(ticket_id?: string): Promise<LearningDraft> {
-  return USE_MOCK ? mock.draftLearning(ticket_id) : request("POST", "/learnings/draft", { body: { ticket_id } });
+const DRAFT_RETRY_ATTEMPTS = 3;
+const DRAFT_RETRY_DELAY_MS = [1200, 2400];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function draftErrorRetryable(e: unknown): boolean {
+  if (e instanceof ApiError) {
+    if (e.status === 401 || e.status === 403 || e.status === 422) return false;
+    return e.status === 408 || e.status === 429 || e.status >= 500;
+  }
+  return true;
+}
+
+async function postDraftLearning(ticket_id?: string): Promise<LearningDraft> {
+  return request("POST", "/learnings/draft", { body: { ticket_id } });
+}
+
+// POST /learnings/draft — up to 3 attempts on transient AI / gateway errors
+export async function draftLearning(ticket_id?: string): Promise<LearningDraft> {
+  if (USE_MOCK) return mock.draftLearning(ticket_id);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= DRAFT_RETRY_ATTEMPTS; attempt++) {
+    try {
+      return await postDraftLearning(ticket_id);
+    } catch (e) {
+      lastError = e;
+      if (attempt >= DRAFT_RETRY_ATTEMPTS || !draftErrorRetryable(e)) throw e;
+      await sleep(DRAFT_RETRY_DELAY_MS[attempt - 1] ?? 2000);
+    }
+  }
+  throw lastError;
 }
 
 // POST /learnings

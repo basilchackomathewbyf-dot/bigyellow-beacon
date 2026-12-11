@@ -19,6 +19,7 @@ import {
   formatLearningPoints,
   parseLearningPoints,
 } from "@/lib/learning-points";
+import { isAudioMediaUrl } from "@/lib/report-media";
 import { SHIP_BUDGET_BYTES, audienceCount, estimateDeliveryBytes } from "@/lib/rules";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -100,7 +101,12 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
 
   const count = audienceCount(form.audience.mode, form.audience.vessel_ids, vessels.length);
   const overBudget = estimateDeliveryBytes(form.media) > SHIP_BUDGET_BYTES;
-  const hasHeroImage = form.media.some((m) => m.primary && (m.url?.trim()?.length ?? 0) > 0);
+  const hasHeroImage = form.media.some(
+    (m) =>
+      m.primary &&
+      (m.url?.trim()?.length ?? 0) > 0 &&
+      (m.kind === "image" || m.kind === "gif" || m.kind === "video"),
+  );
   const valid =
     form.title.trim() &&
     parseLearningPoints(form.situation, SITUATION_POINT_SLOTS).some((p) => p.trim()) &&
@@ -115,9 +121,13 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
   };
 
   const effectiveInput = (): LearningInput => {
-    let media = form.media.map(({ preview_url: _preview, ...item }) => item);
+    let media = form.media
+      .filter((m) => !isAudioMediaUrl(m.url))
+      .map(({ preview_url: _preview, ...item }) => item);
     if (media.length > 0 && !media.some((m) => m.primary)) {
-      media = media.map((m, i) => ({ ...m, primary: i === 0 }));
+      const heroIdx = media.findIndex((m) => m.kind === "image" || m.kind === "gif" || m.kind === "video");
+      const pick = heroIdx >= 0 ? heroIdx : 0;
+      media = media.map((m, i) => ({ ...m, primary: i === pick }));
     }
     return {
       ...form,

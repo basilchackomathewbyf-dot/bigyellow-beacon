@@ -65,6 +65,8 @@ export interface Ticket {
   severity: Severity;
   immediate_action: string;
   photos: string[];
+  /** Voice note from the report; not shown in photo gallery or microlearning hero. */
+  audio_url?: string | null;
   onboard_status: OnboardStatus;
   shore_status: ShoreStatus;
   onboard_actions: OnboardAction[];

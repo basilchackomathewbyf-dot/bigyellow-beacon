@@ -5,6 +5,7 @@ import { mediaUrl } from "@/api/config";
 import * as learnApi from "@/api/endpoints/learnings";
 import type { LearningInput, MediaItem } from "@/api/types";
 import { useUploadLearningMedia } from "@/hooks/use-content";
+import { isAudioMediaUrl, isImageMediaUrl, ticketImageUrls } from "@/lib/report-media";
 import { SHIP_BUDGET_BYTES, canAddMedia, classifyFile, estimateDeliveryBytes } from "@/lib/rules";
 import { bytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -109,7 +110,8 @@ export function MediaUploader({
   const est = estimateDeliveryBytes(value);
   const over = est > SHIP_BUDGET_BYTES;
 
-  const reportUrl = ticketPhotos[0];
+  const reportImageUrls = useMemo(() => ticketImageUrls(ticketPhotos), [ticketPhotos]);
+  const reportUrl = reportImageUrls[0];
   const contextKey = useMemo(
     () =>
       JSON.stringify({
@@ -123,7 +125,7 @@ export function MediaUploader({
 
   useEffect(() => {
     if (reportSeeded.current || value.length > 0) return;
-    if (!reportUrl) return;
+    if (!reportUrl || !isImageMediaUrl(reportUrl)) return;
     reportSeeded.current = true;
     onChange([
       {
@@ -136,6 +138,16 @@ export function MediaUploader({
       },
     ]);
   }, [reportUrl, value.length, onChange]);
+
+  useEffect(() => {
+    if (!value.some((m) => isAudioMediaUrl(m.url))) return;
+    const rest = value.filter((m) => !isAudioMediaUrl(m.url));
+    if (rest.length && !rest.some((m) => m.primary)) {
+      onChange(rest.map((m, i) => ({ ...m, primary: i === 0 })));
+      return;
+    }
+    onChange(rest);
+  }, [value, onChange]);
 
   useEffect(() => {
     const hero = value.find((m) => m.primary) ?? value[0];

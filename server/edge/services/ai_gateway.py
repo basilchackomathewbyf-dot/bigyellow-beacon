@@ -131,27 +131,8 @@ class AIGateway:
             return False
         return True
 
-    async def validate_near_miss_report(
-        self,
-        text: str,
-        photo_bytes_list: Optional[List[bytes]] = None,
-    ) -> None:
-        """
-        Rejects reports that are clearly not maritime near-miss / hazard submissions.
-        Raises NotNearMissException when content is off-topic.
-        """
-        if photo_bytes_list:
-            is_nm, reason = await self._classify_near_miss_photos(photo_bytes_list, text)
-            if not is_nm:
-                raise NotNearMissException(reason or NOT_NEAR_MISS_MESSAGE)
-            return
-
-        cleaned = (text or "").strip()
-        if not cleaned:
-            raise NotNearMissException(
-                "Add a short description, voice note, or photo showing the hazard or near-miss."
-            )
-
+    async def _text_looks_like_near_miss(self, cleaned: str) -> tuple:
+        """Returns (is_near_miss, user_message_if_false)."""
         prompt = (
             "You are a maritime safety triage assistant on a merchant ship.\n"
             "Decide if the crew input describes a near-miss, hazard, unsafe act, unsafe condition, "
@@ -169,16 +150,57 @@ class AIGateway:
         if raw:
             try:
                 parsed = json.loads(raw)
-                if isinstance(parsed, dict) and parsed.get("is_near_miss") is False:
-                    msg = str(parsed.get("user_message") or "").strip() or NOT_NEAR_MISS_MESSAGE
-                    raise NotNearMissException(msg)
-                if parsed.get("is_near_miss") is True:
-                    return
+                if isinstance(parsed, dict):
+                    if parsed.get("is_near_miss") is True:
+                        return True, ""
+                    if parsed.get("is_near_miss") is False:
+                        msg = str(parsed.get("user_message") or "").strip() or NOT_NEAR_MISS_MESSAGE
+                        return False, msg
             except json.JSONDecodeError:
                 pass
+        if self._heuristic_is_near_miss_text(cleaned):
+            return True, ""
+        return False, NOT_NEAR_MISS_MESSAGE
 
-        if not self._heuristic_is_near_miss_text(cleaned):
-            raise NotNearMissException(NOT_NEAR_MISS_MESSAGE)
+    async def validate_near_miss_report(
+        self,
+        text: str,
+        photo_bytes_list: Optional[List[bytes]] = None,
+    ) -> None:
+        """
+        Rejects reports that are clearly not maritime near-miss / hazard submissions.
+        When both voice/text and photos are present, accept if either channel is a near-miss.
+        """
+        cleaned = (text or "").strip()
+        photos = [b for b in (photo_bytes_list or []) if b]
+
+        text_ok = False
+        text_reason = ""
+        if cleaned:
+            text_ok, text_reason = await self._text_looks_like_near_miss(cleaned)
+
+        photo_ok = False
+        photo_reason = ""
+        if photos:
+            photo_ok, photo_reason = await self._classify_near_miss_photos(photos, cleaned)
+
+        if cleaned and photos:
+            if text_ok or photo_ok:
+                return
+            raise NotNearMissException(text_reason or photo_reason or NOT_NEAR_MISS_MESSAGE)
+
+        if photos:
+            if photo_ok:
+                return
+            raise NotNearMissException(photo_reason or NOT_NEAR_MISS_MESSAGE)
+
+        if not cleaned:
+            raise NotNearMissException(
+                "Add a short description, voice note, or photo showing the hazard or near-miss."
+            )
+        if text_ok:
+            return
+        raise NotNearMissException(text_reason or NOT_NEAR_MISS_MESSAGE)
 
     async def _classify_near_miss_photos(
         self,
@@ -237,7 +259,7 @@ class AIGateway:
         return ""
 
     # ------------------------------------------------------------------
-    # Whisper voice transcription (CUDA -> CPU -> canned fallback)
+    # Voice transcription (Gemini when plane is gemini/vertex; Whisper otherwise)
     # ------------------------------------------------------------------
     def _load_whisper(self):
         from faster_whisper import WhisperModel
@@ -255,8 +277,36 @@ class AIGateway:
             )
             return WhisperModel("small", device="cpu", compute_type="int8")
 
-    async def transcribe_audio(self, audio_bytes: bytes, filename: str = "audio.wav") -> str:
-        """Returns the transcript, or "" when nothing could be transcribed. Never a stand-in sentence."""
+    def _prefer_gemini_transcription(self) -> bool:
+        if not self._cloud_configured():
+            return False
+        if EDGE_AI_BACKEND in ("gemini", "vertex"):
+            return True
+        if EDGE_AI_BACKEND == "auto":
+            return True
+        return False
+
+    async def _transcribe_with_gemini(self, audio_bytes: bytes, filename: str) -> str:
+        prompt = (
+            "Transcribe this shipboard crew voice note exactly. "
+            "Return only the spoken words as plain text in the original language. "
+            "Do not translate, summarize, label speakers, or add commentary."
+        )
+        raw, model_label = await self._generate(
+            prompt,
+            temperature=0.1,
+            json_mode=False,
+            audio=audio_bytes,
+            audio_mime=_audio_mime(filename, audio_bytes),
+            backend_chain=["cloud"],
+            gemini_model=GEMINI_MODEL,
+        )
+        text = (raw or "").strip().strip('"').strip()
+        if text:
+            logger.info("Voice note transcribed by %s (%s bytes audio)", model_label, len(audio_bytes))
+        return text
+
+    async def _transcribe_with_whisper(self, audio_bytes: bytes, filename: str) -> str:
         try:
             if self.whisper_model is None:
                 self.whisper_model = self._load_whisper()
@@ -268,15 +318,33 @@ class AIGateway:
             temp_path = Path(tmp_name)
             temp_path.write_bytes(audio_bytes)
             try:
-                segments, info = self.whisper_model.transcribe(str(temp_path), beam_size=5)
-                transcript = " ".join([seg.text for seg in segments]).strip()
-                return transcript
+                segments, _info = self.whisper_model.transcribe(str(temp_path), beam_size=5)
+                return " ".join([seg.text for seg in segments]).strip()
             finally:
                 if temp_path.exists():
                     temp_path.unlink()
         except Exception as e:
             logger.error("Whisper transcription failed: %s", e)
             return ""
+
+    async def transcribe_audio(self, audio_bytes: bytes, filename: str = "audio.wav") -> str:
+        """
+        Returns the transcript, or "" when nothing could be transcribed. Never a stand-in sentence.
+        On gemini/vertex planes uses Gemini multimodal audio first; Whisper is the fallback.
+        """
+        if not audio_bytes:
+            return ""
+
+        if self._prefer_gemini_transcription():
+            try:
+                text = await self._transcribe_with_gemini(audio_bytes, filename)
+                if text:
+                    return text
+                logger.warning("Gemini transcription returned empty; trying Whisper fallback")
+            except Exception as e:
+                logger.warning("Gemini transcription failed (%s); trying Whisper fallback", e)
+
+        return await self._transcribe_with_whisper(audio_bytes, filename)
 
     # ------------------------------------------------------------------
     # Vision: describe hazard photos (Gemini or local Ollama vision model)
@@ -572,12 +640,17 @@ class AIGateway:
         ollama_model: Optional[str] = None,
         backend_chain: Optional[List[str]] = None,
         gemini_model: Optional[str] = None,
+        audio: Optional[bytes] = None,
+        audio_mime: Optional[str] = None,
     ):
         """Returns (text, model_label). Either value is None when that backend did not answer."""
         chain = backend_chain if backend_chain is not None else self._backend_chain()
         cloud_model = gemini_model or GEMINI_MODEL
         for backend in chain:
             if backend == "ollama":
+                if audio:
+                    # Local Ollama path does not accept raw audio; skip to next backend.
+                    continue
                 images_b64 = None
                 if images:
                     images_b64 = [base64.b64encode(b).decode("ascii") for b in images]
@@ -600,6 +673,8 @@ class AIGateway:
                     json_mode,
                     images,
                     cloud_model,
+                    audio,
+                    audio_mime,
                 )
                 label = self._cloud_label(cloud_model)
             if raw:
@@ -613,6 +688,8 @@ class AIGateway:
         json_mode: bool,
         images: Optional[List[bytes]],
         model: Optional[str] = None,
+        audio: Optional[bytes] = None,
+        audio_mime: Optional[str] = None,
     ) -> Optional[str]:
         try:
             from google.genai import types
@@ -621,6 +698,13 @@ class AIGateway:
             parts: List[Any] = []
             for image in images or []:
                 parts.append(types.Part.from_bytes(data=image, mime_type=_image_mime(image)))
+            if audio:
+                parts.append(
+                    types.Part.from_bytes(
+                        data=audio,
+                        mime_type=audio_mime or "audio/webm",
+                    )
+                )
             parts.append(prompt)
             config_kwargs = {"temperature": temperature}
             if json_mode:
@@ -1083,6 +1167,28 @@ def _image_mime(data: bytes) -> str:
     if data.startswith(b"RIFF") and b"WEBP" in data[:16]:
         return "image/webp"
     return "image/jpeg"
+
+
+def _audio_mime(filename: str, data: bytes) -> str:
+    ext = Path(filename or "").suffix.lower()
+    by_ext = {
+        ".webm": "audio/webm",
+        ".wav": "audio/wav",
+        ".mp3": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".flac": "audio/flac",
+        ".aac": "audio/aac",
+    }
+    if ext in by_ext:
+        return by_ext[ext]
+    if data.startswith(b"RIFF") and b"WAVE" in data[:16]:
+        return "audio/wav"
+    if data.startswith(b"OggS"):
+        return "audio/ogg"
+    if data.startswith(b"ID3") or data[:2] == b"\xff\xfb":
+        return "audio/mpeg"
+    return "audio/webm"
 
 
 ai_gateway = AIGateway()

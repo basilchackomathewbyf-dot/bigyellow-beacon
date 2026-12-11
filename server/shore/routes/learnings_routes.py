@@ -44,9 +44,10 @@ from security import require_shore_role
 from services.shore_ai_service import (
     generate_learning_draft,
     assess_learning_relevance,
-    generate_learning_check_questions,
+    normalize_draft_check_questions,
+    LearningDraftUnavailableError,
 )
-from services.similarity_service import find_corpus_precedents_for_learning
+from services.similarity_service import build_precedent_search_query, find_corpus_precedents_for_learning
 from services.maritime_news_service import pick_news_for_near_miss
 
 router = APIRouter(
@@ -109,6 +110,62 @@ class LearningDraftRequest(BaseModel):
     topic: Optional[str] = None
     incident_context: Optional[str] = None
     key_safety_action: Optional[str] = None
+
+
+def _near_miss_draft_inputs(
+    ticket: Optional[TicketModel],
+    req: LearningDraftRequest,
+) -> Dict[str, Any]:
+    """Factual near-miss narrative for AI — no pre-written lesson bullets."""
+    if ticket:
+        hazard = str(ticket.hazard_type or req.topic or "").replace("_", " ").strip()
+        loc = (ticket.location_on_board or "").strip()
+        # Skip bogus locations like "yes"/"no" from bad form answers.
+        if loc.lower() in {"yes", "no", "y", "n", "unknown", "n/a", "na", "tbd"}:
+            loc = ""
+        title_bit = (ticket.title or "").strip()
+        desc = (ticket.description or "").strip()
+        immediate = (ticket.immediate_action or "").strip()
+        ism = str(ticket.ism_category or "").replace("_", " ").strip()
+        sev = int(ticket.severity or 3)
+        narrative_bits: List[str] = []
+        if title_bit:
+            narrative_bits.append(title_bit)
+        if desc:
+            narrative_bits.append(desc[:500])
+        if hazard:
+            narrative_bits.append(f"Hazard type: {hazard}.")
+        if loc:
+            narrative_bits.append(f"On board location: {loc}.")
+        if ism:
+            narrative_bits.append(f"ISM category: {ism}.")
+        if immediate:
+            narrative_bits.append(f"Immediate action: {immediate[:200]}.")
+        incident_context = " ".join(narrative_bits).strip() or (req.incident_context or "").strip()
+        topic = title_bit or hazard or req.topic or "Near-miss"
+        key_safety_action = immediate or (req.key_safety_action or "")
+        priority = "urgent" if sev >= 4 else "normal"
+    else:
+        topic = req.topic or "Near-miss hazard"
+        incident_context = (req.incident_context or req.topic or "").strip()
+        key_safety_action = (req.key_safety_action or "").strip()
+        priority = "normal"
+
+    if not incident_context:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error": "Need a ticket or incident context to draft a microlearning.",
+                "code": "draft_context_required",
+            },
+        )
+
+    return {
+        "topic": topic,
+        "incident_context": incident_context,
+        "key_safety_action": key_safety_action,
+        "priority": priority,
+    }
 
 
 class LearningMediaGenerateRequest(BaseModel):
@@ -462,56 +519,28 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
         ticket = db.query(TicketModel).filter(TicketModel.id == req.ticket_id).first()
 
     draft_id = uuid7_str()
+    inputs = _near_miss_draft_inputs(ticket, req)
+    topic = inputs["topic"]
+    incident_context = inputs["incident_context"]
+    key_safety_action = inputs["key_safety_action"]
+    priority = inputs["priority"]
 
-    if ticket:
-        topic = ticket.hazard_type or req.topic or "Machinery Operation"
-        loc = ticket.location_on_board or "Engine Room / Main Deck"
-        incident_context = f"Reported incident on {loc}: {(ticket.description or '')[:180]}"
-        key_safety_action = (ticket.immediate_action or "")[:120] or (
-            req.key_safety_action or "Review safety controls and procedure compliance."
-        )
-        sev = ticket.severity or 3
-        priority = "urgent" if sev >= 4 else "normal"
-        tags = {"tool": str(topic).replace("_", " "), "area": loc, "situation": "Precursor Incident"}
-        do_points = [
-            f"Isolate energy sources and verify secure barriers in {loc}",
-            "Use approved inspection methods before touching pressurized systems",
-            "Confirm lockout-tagout and permit-to-work before continuing",
-        ]
-        dont_points = [
-            "Never feel for pressurized fluid leaks with bare or gloved hands",
-            "Do not bypass safety sleeves, whip checks, or relief valves",
-            "Never stand in spray or snap-back danger zones",
-        ]
-    else:
-        topic = req.topic or "Hydraulic Line Isolation"
-        incident_context = req.incident_context or "Incident context and hazard conditions on board."
-        key_safety_action = req.key_safety_action or "Review safety controls and procedure compliance."
-        priority = "normal"
-        tags = {"tool": "Hydraulics", "area": "Deck Crane", "situation": "Routine Operations"}
-        do_points = [
-            "Depressurize and isolate hydraulic circuits before inspection",
-            "Trace suspected pinholes with a stiff piece of cardboard or wood",
-            "Check that secondary barrier sleeves are secured and intact",
-        ]
-        dont_points = [
-            "Never feel for pressurized leaks with bare hands or gloves",
-            "Never bypass hydraulic pressure relief valves",
-            "Do not begin maintenance without approved permit to work",
-        ]
-    precedent_query = " ".join(
-        filter(
-            None,
-            [
-                str(topic),
-                incident_context,
-                key_safety_action,
-                (ticket.description or "")[:200] if ticket else "",
-                (ticket.location_on_board or "") if ticket else "",
-            ],
-        )
+    hazard_type = str(ticket.hazard_type or "") if ticket else None
+    precedent_query = build_precedent_search_query(
+        incident_context=incident_context,
+        topic=str(topic),
+        key_safety_action=key_safety_action,
+        hazard_type=hazard_type,
+        location_on_board=(ticket.location_on_board or "") if ticket else None,
+        title=(ticket.title or "") if ticket else None,
+        description=(ticket.description or "") if ticket else None,
     )
-    precedent_incidents = find_corpus_precedents_for_learning(db, precedent_query, limit=3)
+    precedent_incidents = find_corpus_precedents_for_learning(
+        db,
+        precedent_query,
+        limit=3,
+        hazard_type=hazard_type,
+    )
 
     industry_news: List[Dict[str, Any]] = []
     if ticket:
@@ -523,39 +552,65 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             limit=2,
         )
 
-    draft = generate_learning_draft(
-        topic=topic,
-        incident_context=incident_context,
-        key_safety_action=key_safety_action,
-        industry_news=industry_news or None,
-    )
+    try:
+        draft = generate_learning_draft(
+            topic=topic,
+            incident_context=incident_context,
+            key_safety_action=key_safety_action,
+            industry_news=industry_news or None,
+        )
+    except LearningDraftUnavailableError as ex:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": str(ex), "code": "learning_draft_unavailable", "cause": ex.cause},
+        ) from ex
 
-    title = draft["title"]
+    title = str(draft.get("title") or "").strip()
+    if not title:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft returned an empty title", "code": "learning_draft_invalid"},
+        )
     ctx_pts = draft.get("context_points")
     sit_pts = draft.get("situation_points")
-    if isinstance(ctx_pts, list) and ctx_pts:
-        context = "\n".join(str(p).strip() for p in ctx_pts if str(p).strip())
-    else:
-        context = "\n".join(
-            p for p in [draft.get("summary", ""), draft.get("body", "")] if p
-        )[:500]
-    if isinstance(sit_pts, list) and sit_pts:
-        situation = "\n".join(str(p).strip() for p in sit_pts if str(p).strip())
-    else:
-        situation = str(draft.get("body") or draft.get("summary") or "")
-    suggested = draft.get("suggested_topics") or []
-    if isinstance(suggested, list) and suggested:
-        tag_keys = ("tool", "area", "situation")
-        for i, key in enumerate(tag_keys):
-            if i < len(suggested) and suggested[i]:
-                tags[key] = str(suggested[i]).replace("_", " ")
+    if not (isinstance(ctx_pts, list) and ctx_pts):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft missing context points", "code": "learning_draft_invalid"},
+        )
+    if not (isinstance(sit_pts, list) and sit_pts):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft missing situation points", "code": "learning_draft_invalid"},
+        )
+    context = "\n".join(str(p).strip() for p in ctx_pts if str(p).strip())
+    situation = "\n".join(str(p).strip() for p in sit_pts if str(p).strip())
+    do_points = [str(p).strip() for p in (draft.get("do_points") or []) if str(p).strip()][:3]
+    dont_points = [str(p).strip() for p in (draft.get("dont_points") or []) if str(p).strip()][:3]
+    if len(do_points) < 3 or len(dont_points) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft missing do/don't points", "code": "learning_draft_invalid"},
+        )
 
-    check_questions = generate_learning_check_questions(title, context, situation, do_points)
-    check_question = check_questions[0] if check_questions else {
-        "q": "What is the safest first action?",
-        "options": ["Keep working", "Stop and make safe", "Wait until next watch"],
-        "answer_index": 1,
+    tags = {
+        "tool": str(draft.get("tag_tool") or "").strip()[:80],
+        "area": str(draft.get("tag_area") or "").strip()[:80],
+        "situation": str(draft.get("tag_situation") or "").strip()[:80],
     }
+    if not all(tags.values()):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft missing tags", "code": "learning_draft_invalid"},
+        )
+
+    check_questions = normalize_draft_check_questions(draft.get("check_questions"))
+    if not check_questions:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": "AI draft missing check questions", "code": "learning_draft_invalid"},
+        )
+    check_question = check_questions[0]
     relevance = assess_learning_relevance(incident_context, title, context, situation)
 
     extra = {
@@ -581,6 +636,9 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             "check_question",
             "check_questions",
             "tags",
+            "tag_tool",
+            "tag_area",
+            "tag_situation",
             *(["precedent_incidents"] if precedent_incidents else []),
             *(["industry_news"] if industry_news else []),
         ],

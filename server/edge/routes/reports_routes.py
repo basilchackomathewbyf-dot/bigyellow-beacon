@@ -401,7 +401,7 @@ async def structure_draft(
     """
     Local Gemma extraction logic (via ai_gateway).
     Extracts structured fields, severity (1-5), ISM code, and clarifying questions.
-    If only voice memo was attached, automatically transcribes audio first.
+    Combines typed text, voice transcription, and photo description when several are present.
     """
     draft = REPORT_DRAFTS.get(draft_id)
     if not draft:
@@ -410,12 +410,16 @@ async def structure_draft(
             detail={"error": "Draft not found"}
         )
 
-    text = (draft.get("text") or "").strip()
+    typed_text = (draft.get("text") or "").strip()
+    parts: List[str] = []
+    native_source = typed_text
+    voice_transcript = ""
+    vision_desc = ""
 
-    # Preserve any pre-structure free text as the native transcript source.
-    native_source = (draft.get("text") or "").strip()
+    if typed_text:
+        parts.append(typed_text)
 
-    if not text and draft.get("audio"):
+    if draft.get("audio"):
         audio_info = draft["audio"]
         audio_bytes = draft.get("audio_bytes")
         if not audio_bytes and audio_info.get("local_path"):
@@ -426,9 +430,10 @@ async def structure_draft(
         if audio_bytes:
             transcribed = await ai_gateway.transcribe_audio(
                 audio_bytes,
-                filename=audio_info.get("filename", "voice.webm")
+                filename=audio_info.get("filename", "voice.webm"),
             )
-            if not transcribed.strip():
+            voice_transcript = (transcribed or "").strip()
+            if not voice_transcript and not typed_text and not draft.get("photos"):
                 raise HTTPException(
                     status_code=422,
                     detail={
@@ -436,43 +441,47 @@ async def structure_draft(
                         "code": "transcription_failed",
                     },
                 )
-            text = transcribed
-            draft["text"] = transcribed
-            draft["transcript_original"] = transcribed
-            native_source = transcribed
+            if voice_transcript:
+                if typed_text:
+                    parts.append(f"Voice note: {voice_transcript}")
+                else:
+                    parts.append(voice_transcript)
+                if not native_source:
+                    native_source = voice_transcript
 
-    if not text and draft.get("photos"):
-        # Photo-only draft: describe hazard via Gemini (or local Ollama vision per EDGE_VISION_BACKEND)
-        photo_bytes_list: List[bytes] = []
-        for p in draft["photos"]:
-            photo_path = UPLOADS_DIR / p.get("filename", "")
-            if photo_path.exists():
-                photo_bytes_list.append(photo_path.read_bytes())
-        vision_desc = await ai_gateway.describe_hazard_photos(photo_bytes_list)
+    photo_bytes_list: List[bytes] = []
+    for p in draft.get("photos") or []:
+        photo_path = UPLOADS_DIR / p.get("filename", "")
+        if photo_path.exists():
+            photo_bytes_list.append(photo_path.read_bytes())
+
+    if photo_bytes_list:
+        vision_desc = ((await ai_gateway.describe_hazard_photos(photo_bytes_list)) or "").strip()
         if vision_desc:
-            text = vision_desc
-            draft["text"] = vision_desc
-            draft["transcript_original"] = vision_desc
-            native_source = vision_desc
-        else:
-            text = "Hazard observed on board from attached photo inspection."
-            native_source = text
+            if parts:
+                parts.append(f"From attached photo(s): {vision_desc}")
+            else:
+                parts.append(vision_desc)
+            if not native_source:
+                native_source = vision_desc
+        elif not parts:
+            parts.append("Hazard observed on board from attached photo inspection.")
+            if not native_source:
+                native_source = parts[0]
 
+    text = "\n\n".join(parts).strip()
     if not text:
         text = "Seafarer observed equipment or environmental hazard during rounds."
         native_source = text
 
+    draft["text"] = text
     if not draft.get("transcript_original"):
-        draft["transcript_original"] = native_source
-
-    photo_bytes_for_guard: List[bytes] = []
-    for p in draft.get("photos") or []:
-        photo_path = UPLOADS_DIR / p.get("filename", "")
-        if photo_path.exists():
-            photo_bytes_for_guard.append(photo_path.read_bytes())
+        draft["transcript_original"] = native_source or text
+    if voice_transcript and not typed_text:
+        draft["transcript_original"] = voice_transcript
 
     try:
-        await ai_gateway.validate_near_miss_report(text, photo_bytes_for_guard or None)
+        await ai_gateway.validate_near_miss_report(text, photo_bytes_list or None)
     except NotNearMissException as e:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

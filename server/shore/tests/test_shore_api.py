@@ -104,6 +104,55 @@ def test_shore_login():
     assert data["user"]["role"] in ("reviewer", "shore_reviewer")
 
 
+def _fake_learning_draft(**kwargs):
+    topic = kwargs.get("topic") or "Test hazard"
+    return {
+        "title": f"Stop work: {topic}"[:60],
+        "summary": "Make the area safe before continuing.",
+        "context_points": [
+            "This near-miss shows a repeatable fleet risk.",
+            "Controls fail when tension or lines leave the fairlead.",
+        ],
+        "situation_points": [
+            "Crew saw the line leave its intended path under load.",
+            "Tension rose before anyone stopped the job.",
+            "Barriers and warnings were not yet in place.",
+        ],
+        "do_points": [
+            "Stop operations when the line leaves the fairlead.",
+            "Clear the snap-back and snag zone.",
+            "Report the near-miss while details are fresh.",
+        ],
+        "dont_points": [
+            "Do not keep pulling when the line rides over fittings.",
+            "Do not stand in the line of fire to 'fix' it by hand.",
+            "Do not restart until restraints are verified.",
+        ],
+        "tag_tool": "Mooring lines",
+        "tag_area": "Forecastle",
+        "tag_situation": "Towing / mooring",
+        "check_questions": [
+            {
+                "q": "What should you do first if a hawser rides over the bulwark?",
+                "options": ["Keep tension on", "Stop and clear the danger zone", "Finish the job first"],
+                "answer_index": 1,
+            },
+            {
+                "q": "Where should people stand during high line tension?",
+                "options": ["In the snap-back zone", "Outside the line of fire", "On the rope itself"],
+                "answer_index": 1,
+            },
+            {
+                "q": "When should the near-miss be reported?",
+                "options": ["Next port", "While details are clear", "Only if someone was hurt"],
+                "answer_index": 1,
+            },
+        ],
+        "model": "test/fake",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def test_learning_draft_from_ticket_includes_industry_news(monkeypatch):
     token = get_auth_token(Role.SHORE_ADMIN.value)
     headers = {"Authorization": f"Bearer {token}"}
@@ -124,6 +173,11 @@ def test_learning_draft_from_ticket_includes_industry_news(monkeypatch):
         "routes.learnings_routes.pick_news_for_near_miss",
         lambda **kwargs: _fake_news(**kwargs),
     )
+    monkeypatch.setattr("routes.learnings_routes.generate_learning_draft", _fake_learning_draft)
+    monkeypatch.setattr(
+        "routes.learnings_routes.assess_learning_relevance",
+        lambda *a, **k: {"relevant": True, "reason": "test", "model": "test"},
+    )
     draft_res = client.post(
         "/learnings/draft",
         json={"ticket_id": "TEST-TICK-01"},
@@ -137,12 +191,20 @@ def test_learning_draft_from_ticket_includes_industry_news(monkeypatch):
     assert data.get("source_ticket_id") == "TEST-TICK-01"
 
 
-def test_learning_draft_includes_corpus_precedents():
+def test_learning_draft_includes_corpus_precedents(monkeypatch):
     token = get_auth_token(Role.SHORE_ADMIN.value)
     headers = {"Authorization": f"Bearer {token}"}
+    monkeypatch.setattr("routes.learnings_routes.generate_learning_draft", _fake_learning_draft)
+    monkeypatch.setattr(
+        "routes.learnings_routes.assess_learning_relevance",
+        lambda *a, **k: {"relevant": True, "reason": "test", "model": "test"},
+    )
     draft_res = client.post(
         "/learnings/draft",
-        json={"topic": "Mooring snap-back line failure on aft deck"},
+        json={
+            "topic": "Mooring snap-back line failure on aft deck",
+            "incident_context": "Synthetic line parted under load on the aft deck during berthing.",
+        },
         headers=headers,
     )
     assert draft_res.status_code == 200
@@ -156,15 +218,24 @@ def test_learning_draft_includes_corpus_precedents():
     assert first.get("what_happened")
     assert first.get("lesson")
     assert first.get("url", "").startswith("http")
+    assert "mooring" in (first.get("title") or "").lower() or first.get("source") == "USCG"
 
 
-def test_video_longer_than_6s_rejected():
+def test_video_longer_than_6s_rejected(monkeypatch):
     token = get_auth_token(Role.SHORE_ADMIN.value)
+    monkeypatch.setattr("routes.learnings_routes.generate_learning_draft", _fake_learning_draft)
+    monkeypatch.setattr(
+        "routes.learnings_routes.assess_learning_relevance",
+        lambda *a, **k: {"relevant": True, "reason": "test", "model": "test"},
+    )
 
     # 1. Create learning draft
     draft_res = client.post(
         "/learnings/draft",
-        json={"topic": "Snap-Back Hazard Training"},
+        json={
+            "topic": "Snap-Back Hazard Training",
+            "incident_context": "Mooring line snap-back near-miss during docking.",
+        },
         headers={"Authorization": f"Bearer {token}"},
     )
     assert draft_res.status_code == 200
