@@ -15,6 +15,7 @@ logger = logging.getLogger("edge.learning_media")
 
 UPLOADS_DIR = Path(__file__).resolve().parent.parent / "uploads"
 _MEDIA_NAME = re.compile(r"/media/([^/?#]+)")
+_UPLOADS_NAME = re.compile(r"/uploads/([^/?#]+)")
 
 
 def mirror_learning_media(media: Any) -> None:
@@ -27,7 +28,15 @@ def mirror_learning_media(media: Any) -> None:
 
 
 def _mirror_one(url: str) -> None:
-    match = _MEDIA_NAME.search(url)
+    raw = (url or "").strip()
+    if not raw:
+        return
+    kind = "media"
+    match = _MEDIA_NAME.search(raw)
+    if not match:
+        match = _UPLOADS_NAME.search(raw)
+        if match:
+            kind = "uploads"
     if not match:
         return
     name = Path(match.group(1)).name
@@ -35,6 +44,9 @@ def _mirror_one(url: str) -> None:
         return
     dest = UPLOADS_DIR / name
     if dest.is_file() and dest.stat().st_size > 0:
+        return
+    if kind == "uploads":
+        # Ticket photos authored on edge already live here; shore may reference /uploads paths.
         return
     source = f"{SHORE_URL.rstrip('/')}/media/{name}"
     try:

@@ -39,6 +39,8 @@ SEED_ANCHOR_CARDS = [
 
 ANCHOR_REACTIONS: Dict[str, Dict[str, int]] = {}
 LEARNING_ACKS: Dict[str, int] = {}
+LEARNING_USER_ACKED: Dict[str, set] = {}
+LEARNING_OPENED: Dict[str, set] = {}
 
 
 class ReactionRequest(BaseModel):
@@ -50,8 +52,9 @@ class ReactionRequest(BaseModel):
 
 class LearningAckRequest(BaseModel):
     opened: Optional[bool] = None
-    acked: Optional[bool] = True
+    acked: Optional[bool] = None
     check_answer: Optional[int] = None
+    check_answers: Optional[List[int]] = None
 
 
 def format_card(card: Any, is_saved: bool = False, is_helpful: bool = False) -> Dict[str, Any]:
@@ -81,7 +84,26 @@ def _learning_extra_blob(l: Any) -> Dict[str, Any]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
-def format_learning(l: Any) -> Dict[str, Any]:
+def _learning_check_questions(extra: Dict[str, Any], default_cq: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw = extra.get("check_questions")
+    if isinstance(raw, list) and raw:
+        out: List[Dict[str, Any]] = []
+        for item in raw[:3]:
+            if isinstance(item, dict) and item.get("q"):
+                out.append(item)
+        if out:
+            return out
+    cq = extra.get("check_question") if isinstance(extra.get("check_question"), dict) else default_cq
+    return [cq]
+
+
+def _user_learning_acked(lid: str, user_id: Optional[str]) -> bool:
+    if not user_id:
+        return LEARNING_ACKS.get(lid, 0) > 0
+    return user_id in LEARNING_USER_ACKED.get(lid, set())
+
+
+def format_learning(l: Any, user_id: Optional[str] = None) -> Dict[str, Any]:
     lid = getattr(l, "id", "l1")
     title = getattr(l, "title", "Hydraulic leaks on deck cranes")
     summary = getattr(l, "summary", "Two vessels in the fleet had slips near deck cranes this month.")
@@ -101,7 +123,17 @@ def format_learning(l: Any) -> Dict[str, Any]:
             "kind": "image",
             "url": "https://images.unsplash.com/photo-1605745341112-85968b19335b?w=1000&q=60",
         }
-    cq = extra.get("check_question") if isinstance(extra.get("check_question"), dict) else None
+    default_cq = {
+        "q": "What do you do first when you see a hydraulic leak on deck?",
+        "options": ["Hose it overboard", "Mark and barricade the area", "Keep working and report later"],
+        "answer_index": 1,
+    }
+    check_questions = _learning_check_questions(extra, default_cq)
+    cq = (
+        extra.get("check_question")
+        if isinstance(extra.get("check_question"), dict)
+        else check_questions[0]
+    )
 
     return {
         "id": lid,
@@ -114,15 +146,11 @@ def format_learning(l: Any) -> Dict[str, Any]:
         "precedent_incidents": extra.get("precedent_incidents") or [],
         "industry_news": extra.get("industry_news") or [],
         "media": primary_media,
-        "check_question": cq
-        or {
-            "q": "What do you do first when you see a hydraulic leak on deck?",
-            "options": ["Hose it overboard", "Mark and barricade the area", "Keep working and report later"],
-            "answer_index": 1,
-        },
+        "check_question": cq,
+        "check_questions": check_questions,
         "priority": extra.get("priority")
         or ("urgent" if "urgent" in (title + summary).lower() else "normal"),
-        "acked": LEARNING_ACKS.get(lid, 0) > 0,
+        "acked": _user_learning_acked(lid, user_id),
         "created_at": created_iso,
     }
 
@@ -149,6 +177,12 @@ def _published_learnings_formatted(db: Session) -> List[Dict[str, Any]]:
 
     for row in learnings:
         mirror_learning_media(getattr(row, "media", None))
+    learnings.sort(
+        key=lambda r: (
+            getattr(r, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc),
+        ),
+        reverse=True,
+    )
     if not learnings:
         seed_l1 = LearningModel(
             id="l1",
@@ -191,6 +225,19 @@ def list_crew_languages(
     return crew_languages_payload()
 
 
+def _edge_user_id(user: Dict[str, Any]) -> str:
+    return str(user.get("id") or user.get("user_id") or user.get("crew_id") or "")
+
+
+def _apply_user_ack_state(items: List[Dict[str, Any]], user_id: str) -> List[Dict[str, Any]]:
+    if not user_id:
+        return items
+    for item in items:
+        lid = str(item.get("id") or "")
+        item["acked"] = _user_learning_acked(lid, user_id)
+    return items
+
+
 @router.get("/learnings")
 async def list_learnings(
     lang: Optional[str] = Query(None, description="Crew language code (e.g. en, hi)"),
@@ -198,7 +245,8 @@ async def list_learnings(
     db: Session = Depends(get_db),
 ):
     """Retrieve published safety learnings sent from shore."""
-    formatted = _published_learnings_formatted(db)
+    user_id = _edge_user_id(user)
+    formatted = _apply_user_ack_state(_published_learnings_formatted(db), user_id)
     # #region agent log
     from agent_debug_log import agent_debug_log
 
@@ -301,18 +349,36 @@ def acknowledge_learning(
     db: Session = Depends(get_db),
 ):
     """Crew member acknowledges reading safety learning (only counts sync to shore)."""
-    LEARNING_ACKS[learning_id] = LEARNING_ACKS.get(learning_id, 0) + 1
+    req = body or LearningAckRequest()
+    user_id = _edge_user_id(user)
+    if not user_id:
+        user_id = "anonymous"
+
     l = db.query(LearningModel).filter(LearningModel.id == learning_id).first()
     res = (
-        format_learning(l)
+        format_learning(l, user_id=user_id)
         if l
         else format_learning(
-            LearningModel(id=learning_id, title="Safety Learning", summary="", body="")
+            LearningModel(id=learning_id, title="Safety Learning", summary="", body=""),
+            user_id=user_id,
         )
     )
-    res["acked"] = True
-    res["acknowledged"] = True
-    res["total_vessel_acks"] = LEARNING_ACKS[learning_id]
+
+    if req.opened and not req.acked:
+        LEARNING_OPENED.setdefault(learning_id, set()).add(user_id)
+        res["acked"] = _user_learning_acked(learning_id, user_id)
+        res["opened"] = True
+        return res
+
+    if req.acked:
+        LEARNING_USER_ACKED.setdefault(learning_id, set()).add(user_id)
+        LEARNING_ACKS[learning_id] = len(LEARNING_USER_ACKED[learning_id])
+        res["acked"] = True
+        res["acknowledged"] = True
+        res["total_vessel_acks"] = LEARNING_ACKS[learning_id]
+        return res
+
+    res["acked"] = _user_learning_acked(learning_id, user_id)
     return res
 
 

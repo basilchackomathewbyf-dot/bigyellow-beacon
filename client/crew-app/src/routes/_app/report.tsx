@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useAnswerDraft, useCreateDraft, useStructure } from "@/hooks/queries";
 import { enqueue, isUnreachable, sendOrQueue } from "@/lib/outbox";
 import type { ReportFields, StructureResult, Ticket } from "@/api/types";
+import { ApiError } from "@/api/types";
 import { HAZARDS, ISM, SEVERITY } from "@/lib/labels";
 import { MAX_PHOTOS, addPhotos, severityTone } from "@/lib/rules";
 import { useMicRecorder } from "@/media/useMicRecorder";
@@ -136,8 +137,17 @@ function Report() {
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const errObj = ex as any;
-      const msg = errObj?.detail?.error || errObj?.error || (ex instanceof Error ? ex.message : "Couldn't reach the ship server. Please try again.");
-      toast.error(msg);
+      const detail = errObj?.detail;
+      const code =
+        (ex instanceof ApiError ? ex.code : undefined) ||
+        (typeof detail === "object" && detail && "code" in detail ? (detail as { code?: string }).code : undefined) ||
+        errObj?.code;
+      const msg =
+        (typeof detail === "object" && detail && "error" in detail ? String((detail as { error?: string }).error) : undefined) ||
+        errObj?.detail?.error ||
+        errObj?.error ||
+        (ex instanceof Error ? ex.message : "Couldn't reach the ship server. Please try again.");
+      toast.error(code === "not_near_miss" ? t("report.notNearMiss") : msg);
       setText(captured);
       setPhase("compose");
     }

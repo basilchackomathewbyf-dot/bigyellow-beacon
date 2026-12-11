@@ -33,7 +33,9 @@ function Learn() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {(q.data?.length ?? 0) === 0 && <p className="text-sm text-muted-foreground col-span-full">No lessons yet. After shore publishes a microlearning, wait for sync or tap Sync now.</p>}
-          {q.data?.map((l) => {
+          {[...(q.data ?? [])]
+            .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
+            .map((l) => {
             const imgSrc = getLearningImageUrl(l.media, l.id);
             return (
               <Link key={l.id} to="/learn/$id" params={{ id: l.id }} className="surface group flex h-72 flex-col overflow-hidden p-0 transition hover:shadow-lift">

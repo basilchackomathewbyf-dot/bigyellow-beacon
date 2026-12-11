@@ -12,6 +12,7 @@ import { getLearningImageUrl, getFallbackImageForLearning } from "@/lib/learning
 import { LearningReadAloudButton } from "@/components/beacon/LearningReadAloudButton";
 import { LearningBulletList } from "@/components/beacon/LearningBulletList";
 import { usePrefetchLessonSpeech } from "@/hooks/usePrefetchLessonSpeech";
+import { allChecksCorrect, learningCheckQuestions } from "@/lib/learning-check";
 import type { PrecedentIncident } from "@/api/types";
 
 export const Route = createFileRoute("/_app/learn/$id")({
@@ -25,8 +26,13 @@ function Lesson() {
   const q = useLearnings();
   const ack = useLearningAck();
   const l = q.data?.find((x) => x.id === id);
-  const [pick, setPick] = useState<number | null>(null);
+  const questions = l ? learningCheckQuestions(l) : [];
+  const [picks, setPicks] = useState<Record<number, number>>({});
   usePrefetchLessonSpeech(l, "full");
+
+  useEffect(() => {
+    setPicks({});
+  }, [l?.id]);
 
   useEffect(() => {
     if (l && !l.acked) {
@@ -35,7 +41,7 @@ function Lesson() {
   }, [l?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!l) return <ListSkeleton />;
-  const right = pick === l.check_question.answer_index;
+  const checksComplete = allChecksCorrect(questions, picks);
   const isVideo = l.media?.kind === "video" && !!l.media?.url;
   const imgSrc = getLearningImageUrl(l.media, l.id);
 
@@ -44,12 +50,18 @@ function Lesson() {
       toast.success(t("learn.alreadyAcked"));
       return;
     }
-    if (!right) {
+    if (!checksComplete) {
       toast.error(t("learn.needCorrect"));
       return;
     }
     try {
-      await ack.mutateAsync({ id: l.id, body: { acked: true, check_answer: pick! } });
+      await ack.mutateAsync({
+        id: l.id,
+        body: {
+          acked: true,
+          check_answers: questions.map((_, i) => picks[i]!),
+        },
+      });
       toast.success(t("learn.thanksAck"));
     } catch {
       toast.error(t("learn.ackFailed"));
@@ -127,13 +139,34 @@ function Lesson() {
         <div className="rounded-2xl bg-secondary-soft p-5"><p className="mb-3 text-sm font-semibold text-secondary">{t("learn.do")}</p><ul className="space-y-2">{l.do_points.map((d) => <li key={d} className="flex gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-secondary" />{d}</li>)}</ul></div>
         <div className="rounded-2xl bg-accent p-5"><p className="mb-3 text-sm font-semibold text-accent-foreground">{t("learn.dont")}</p><ul className="space-y-2">{l.dont_points.map((d) => <li key={d} className="flex gap-2 text-sm"><X className="mt-0.5 size-4 shrink-0 text-accent-foreground" />{d}</li>)}</ul></div>
       </div>
-      <div className="surface space-y-3 p-5">
-        <p className="font-semibold">{t("learn.quickCheck")}: {l.check_question.q}</p>
-        {l.check_question.options.map((o, i) => (
-          <button key={o} onClick={() => setPick(i)} className={cn("tap flex w-full items-center rounded-xl border px-4 text-left text-sm transition",
-            pick === i ? (right ? "border-secondary bg-secondary-soft font-medium" : "border-sev-mid bg-warn-soft") : "hover:bg-muted")}>{o}</button>
-        ))}
-        {pick !== null && <p className="text-sm text-muted-foreground">{right ? t("learn.answerRight") : t("learn.answerWrong")}</p>}
+      <div className="space-y-5">
+        {questions.map((cq, qi) => {
+          const pick = picks[qi];
+          const right = pick === cq.answer_index;
+          return (
+            <div key={qi} className="surface space-y-3 p-5">
+              <p className="font-semibold">
+                {t("learn.quickCheck")} {questions.length > 1 ? `${qi + 1}` : ""}: {cq.q}
+              </p>
+              {cq.options.map((o, i) => (
+                <button
+                  key={`${qi}-${o}`}
+                  type="button"
+                  onClick={() => setPicks((prev) => ({ ...prev, [qi]: i }))}
+                  className={cn(
+                    "tap flex w-full items-center rounded-xl border px-4 py-2.5 text-left text-sm transition",
+                    pick === i ? (right ? "border-secondary bg-secondary-soft font-medium" : "border-sev-mid bg-warn-soft") : "hover:bg-muted",
+                  )}
+                >
+                  {o}
+                </button>
+              ))}
+              {pick !== undefined && (
+                <p className="text-sm text-muted-foreground">{right ? t("learn.answerRight") : t("learn.answerWrong")}</p>
+              )}
+            </div>
+          );
+        })}
       </div>
       <Button
         type="button"
@@ -141,9 +174,9 @@ function Lesson() {
           "h-14 w-full rounded-2xl text-base font-semibold transition-all shadow-md active:scale-[0.99]",
           l.acked
             ? "bg-secondary text-secondary-foreground hover:bg-secondary/90 cursor-pointer"
-            : right
+            : checksComplete
               ? "bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer"
-              : "bg-primary/80 text-primary-foreground hover:bg-primary/90 cursor-pointer"
+              : "bg-primary/80 text-primary-foreground hover:bg-primary/90 cursor-pointer",
         )}
         disabled={ack.isPending}
         onClick={handleUnderstood}

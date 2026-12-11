@@ -4,6 +4,7 @@ import { mediaUrl } from "@/api/config";
 import type { LearningInput } from "@/api/types";
 import { learningPointLines } from "@/lib/learning-points";
 import { cn } from "@/lib/utils";
+import { learningCheckQuestionsFromInput } from "@/lib/learning-check";
 
 /** 360px frame mirroring how the crew app renders a microlearning card. */
 export function PhonePreview({ value }: { value: LearningInput }) {
@@ -80,16 +81,20 @@ export function PhonePreview({ value }: { value: LearningInput }) {
                   <div key={i} className="flex items-start gap-2 rounded-lg bg-severity-high-soft p-2 text-xs"><X className="mt-0.5 size-3.5 shrink-0 text-severity-high" aria-hidden />{d}</div>
                 ))}
               </div>
-              {value.check_question.q && (
-                <div className="rounded-xl border p-3">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t("learn.checkKnowledge")}</div>
-                  <p className="mb-2 text-sm font-medium">{value.check_question.q}</p>
-                  <div className="space-y-1.5">
-                    {value.check_question.options.map((o, i) => (
-                      <div key={i} className={cn("rounded-lg border px-3 py-2 text-xs", i === value.check_question.answer_index && "border-seaglass bg-seaglass-soft")}>{o || "…"}</div>
-                    ))}
+              {learningCheckQuestionsFromInput(value).map((cq, qi) =>
+                cq.q ? (
+                  <div key={qi} className="rounded-xl border p-3">
+                    <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      {t("learn.checkKnowledge")} {learningCheckQuestionsFromInput(value).length > 1 ? qi + 1 : ""}
+                    </div>
+                    <p className="mb-2 text-sm font-medium">{cq.q}</p>
+                    <div className="space-y-1.5">
+                      {cq.options.map((o, i) => (
+                        <div key={i} className={cn("rounded-lg border px-3 py-2 text-xs", i === cq.answer_index && "border-seaglass bg-seaglass-soft")}>{o || "…"}</div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                ) : null,
               )}
               <button type="button" className="w-full rounded-xl bg-primary py-2.5 text-sm font-semibold text-primary-foreground">{t("learn.acknowledge")}</button>
             </div>

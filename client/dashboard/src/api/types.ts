@@ -185,6 +185,8 @@ export interface Learning {
   do_points: string[];
   dont_points: string[];
   check_question: { q: string; options: string[]; answer_index: number };
+  check_questions?: { q: string; options: string[]; answer_index: number }[];
+  content_relevance?: { relevant: boolean; reason: string; model?: string };
   tags: { tool?: string; area?: string; situation?: string };
   media: MediaItem[];
   audience: Audience;
@@ -210,10 +212,11 @@ export type LearningDraft = Pick<
   | "do_points"
   | "dont_points"
   | "check_question"
+  | "check_questions"
   | "tags"
   | "precedent_incidents"
   | "industry_news"
-> & { ai_drafted_fields: string[] };
+> & { ai_drafted_fields: string[]; id?: string };
 
 export interface FleetOverview {
   open_by_severity: Record<Severity, number>;

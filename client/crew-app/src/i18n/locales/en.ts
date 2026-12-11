@@ -33,6 +33,7 @@ const en = {
     discardDescription: "Anything you've entered will be lost. Nothing will be sent.",
     discardConfirm: "Discard",
     discardKeep: "Keep editing",
+    notNearMiss: "This doesn't look like a safety near-miss or hazard. Beacon is for reporting unsafe acts, conditions, or close calls on board.",
   },
   learn: {
     title: "Learn",
@@ -46,7 +47,7 @@ const en = {
     understood: "Understood",
     saving: "Saving...",
     alreadyAcked: "Lesson already acknowledged.",
-    needCorrect: "Please answer the quick check correctly to confirm your understanding.",
+    needCorrect: "Answer all three checks correctly to confirm your understanding.",
     thanksAck: "Thanks — marked as understood.",
     ackFailed: "Could not record confirmation. Please try again.",
     answerRight: "That's right.",

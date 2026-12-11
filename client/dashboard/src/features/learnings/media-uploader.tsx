@@ -180,6 +180,12 @@ export function MediaUploader({
       .then((res) => {
         const items = res.items ?? [];
         setSuggestions(items);
+        if (items.length > 0) {
+          const hero = value.find((m) => m.primary && (m.url?.trim()?.length ?? 0) > 0);
+          if (!hero) {
+            onChange([{ ...items[0], primary: true }]);
+          }
+        }
         if (countAsRegen && items.length > 0) setRegenCount(bumpRegenCount());
         if (items.length === 0 && res.warning) {
           setSuggestError(t("learn.imageGenerateFailed"));
@@ -193,7 +199,7 @@ export function MediaUploader({
         toast.error(msg);
       })
       .finally(() => setLoadingSuggest(false));
-  }, [suggestContext, t]);
+  }, [suggestContext, t, value, onChange]);
 
   useEffect(() => {
     if (didInitialSuggest.current) return;

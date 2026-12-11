@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ExternalLink, Loader2, Rocket, Save, Siren, Sparkles, Undo2 } from "lucide-react";
 import { toast } from "sonner";
@@ -7,6 +7,12 @@ import type { Learning, LearningInput, VesselType } from "@/api/types";
 import { useDraftLearning, usePublishLearning, useRetractLearning, useSaveLearning, useVessels } from "@/hooks/use-content";
 import { useTicket } from "@/hooks/use-tickets";
 import { buildLearningImageSearchQuery } from "@/lib/learning-image-search";
+import {
+  defaultCheckQuestions,
+  learningCheckQuestionsFromInput,
+  syncCheckQuestionsToInput,
+  type CheckQuestion,
+} from "@/lib/learning-check";
 import {
   CONTEXT_POINT_SLOTS,
   SITUATION_POINT_SLOTS,
@@ -33,6 +39,7 @@ const empty = (ticketId?: string, vesselId?: string): LearningInput => ({
   do_points: ["", "", ""],
   dont_points: ["", "", ""],
   check_question: { q: "", options: ["", "", ""], answer_index: 0 },
+  check_questions: defaultCheckQuestions(),
   tags: {},
   media: [],
   audience: { mode: ticketId ? "same_vessel" : "all", vessel_ids: vesselId ? [vesselId] : [] },
@@ -67,7 +74,12 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
   const { data: ticket } = useTicket(sourceTicketId ?? "");
   const { data: vessels = [] } = useVessels();
   const [form, setForm] = useState<LearningInput>(() => (existing ? toInput(existing) : empty(sourceTicketId)));
+  const [serverId, setServerId] = useState<string | undefined>(existing?.id);
   const [typeFilter, setTypeFilter] = useState<VesselType | "all">("all");
+
+  useEffect(() => {
+    if (existing?.id) setServerId(existing.id);
+  }, [existing?.id]);
   const [confirm, setConfirm] = useState(false);
   const draft = useDraftLearning();
   const save = useSaveLearning();
@@ -88,9 +100,11 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
 
   const count = audienceCount(form.audience.mode, form.audience.vessel_ids, vessels.length);
   const overBudget = estimateDeliveryBytes(form.media) > SHIP_BUDGET_BYTES;
+  const hasHeroImage = form.media.some((m) => m.primary && (m.url?.trim()?.length ?? 0) > 0);
   const valid =
     form.title.trim() &&
     parseLearningPoints(form.situation, SITUATION_POINT_SLOTS).some((p) => p.trim()) &&
+    hasHeroImage &&
     !overBudget &&
     count > 0;
 
@@ -100,37 +114,63 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
     set(field, formatLearningPoints(current));
   };
 
-  const effectiveInput = (): LearningInput => ({
-    ...form,
-    industry_news: [],
-    audience: form.audience.mode === "same_vessel" ? { mode: "same_vessel", vessel_ids: vesselId ? [vesselId] : form.audience.vessel_ids } : form.audience,
-    media: form.media.map(({ preview_url: _preview, ...item }) => item),
-  });
+  const effectiveInput = (): LearningInput => {
+    let media = form.media.map(({ preview_url: _preview, ...item }) => item);
+    if (media.length > 0 && !media.some((m) => m.primary)) {
+      media = media.map((m, i) => ({ ...m, primary: i === 0 }));
+    }
+    return {
+      ...form,
+      industry_news: [],
+      audience:
+        form.audience.mode === "same_vessel"
+          ? { mode: "same_vessel", vessel_ids: vesselId ? [vesselId] : form.audience.vessel_ids }
+          : form.audience,
+      media,
+    };
+  };
+
+  const saveLearningId = serverId ?? existing?.id;
 
   const runDraft = () =>
     draft.mutate(sourceTicketId, {
-      onSuccess: (d) =>
+      onSuccess: (d) => {
+        const cq = d.check_questions?.length ? d.check_questions : learningCheckQuestionsFromInput(d);
+        if (d.content_relevance && d.content_relevance.relevant === false) {
+          toast.warning(d.content_relevance.reason || t("learn.relevanceWarning"));
+        } else if (d.content_relevance?.relevant) {
+          toast.success(t("learn.relevanceOk"));
+        }
+        if (d.id) setServerId(d.id);
         setForm((f) => ({
           ...f,
           ...d,
+          ...syncCheckQuestionsToInput(cq),
           tags: { ...f.tags, ...d.tags },
           precedent_incidents: d.precedent_incidents ?? f.precedent_incidents,
-        })),
+        }));
+      },
     });
 
   const doSave = async () => {
     try {
-    const l = await save.mutateAsync({ id: existing?.id, input: effectiveInput() });
+    const l = await save.mutateAsync({ id: saveLearningId, input: effectiveInput() });
+    if (l.id) setServerId(l.id);
     toast.success(t("learn.saved"));
-    if (!existing) navigate({ to: "/learnings/$learningId", params: { learningId: l.id }, replace: true });
+    if (!saveLearningId && l.id) navigate({ to: "/learnings/$learningId", params: { learningId: l.id }, replace: true });
     } catch { /* The mutation displays the error; retain the draft. */ }
   };
   const doPublish = async () => {
+    if (!hasHeroImage) {
+      toast.error(t("learn.needHeroImage"));
+      return;
+    }
     try {
-    const l = await save.mutateAsync({ id: existing?.id, input: effectiveInput() });
-    await publish.mutateAsync(l.id);
-    toast.success(t("learn.published"));
-    navigate({ to: "/learnings" });
+      const l = await save.mutateAsync({ id: saveLearningId, input: effectiveInput() });
+      if (l.id) setServerId(l.id);
+      await publish.mutateAsync(l.id);
+      toast.success(t("learn.published"));
+      navigate({ to: "/learnings" });
     } catch { /* The mutation displays the error; retain the draft. */ }
   };
 
@@ -265,30 +305,27 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
                   </div>
                 ))}
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="l-q" className="flex items-center gap-1.5">{t("learn.fCheck")} <AiMark field="check_question" /></Label>
-                <Input id="l-q" value={form.check_question.q} onChange={(e) => set("check_question", { ...form.check_question, q: e.target.value })} />
-                <div className="grid gap-2 md:grid-cols-3">
-                  {form.check_question.options.map((o, i) => (
-                    <label key={i} className={cn("flex items-center gap-2 rounded-lg border p-1.5 pl-2.5", form.check_question.answer_index === i && "border-seaglass bg-seaglass-soft")}>
-                      <input
-                        type="radio"
-                        name="answer"
-                        aria-label={`${t("learn.fCorrect")} ${i + 1}`}
-                        checked={form.check_question.answer_index === i}
-                        onChange={() => set("check_question", { ...form.check_question, answer_index: i })}
-                        className="accent-[var(--color-seaglass)]"
-                      />
-                      <input
-                        aria-label={t("learn.fOption", { n: i + 1 })}
-                        placeholder={t("learn.fOption", { n: i + 1 })}
-                        value={o}
-                        onChange={(e) => set("check_question", { ...form.check_question, options: form.check_question.options.map((x, j) => (j === i ? e.target.value : x)) })}
-                        className="w-full bg-transparent text-sm outline-none"
-                      />
-                    </label>
-                  ))}
-                </div>
+              <div className="space-y-4">
+                <p className="text-sm font-semibold flex items-center gap-1.5">
+                  {t("learn.fCheck")} <AiMark field="check_questions" />
+                </p>
+                {learningCheckQuestionsFromInput(form).map((cq, qi) => (
+                  <CheckQuestionEditor
+                    key={qi}
+                    index={qi}
+                    value={cq}
+                    ai={ai.has("check_questions") || ai.has("check_question")}
+                    onChange={(next) => {
+                      const list = learningCheckQuestionsFromInput(form);
+                      list[qi] = next;
+                      setForm((f) => ({
+                        ...f,
+                        ...syncCheckQuestionsToInput(list),
+                        ai_drafted_fields: f.ai_drafted_fields.filter((x) => x !== "check_question" && x !== "check_questions"),
+                      }));
+                    }}
+                  />
+                ))}
               </div>
               <div className="space-y-1.5">
                 <Label className="flex items-center gap-1.5">{t("learn.fTags")} <AiMark field="tags" /></Label>
@@ -449,6 +486,59 @@ export function LearningStudio({ existing, sourceTicketId }: { existing?: Learni
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+function CheckQuestionEditor({
+  index,
+  value,
+  ai,
+  onChange,
+}: {
+  index: number;
+  value: CheckQuestion;
+  ai: boolean;
+  onChange: (v: CheckQuestion) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-1.5 rounded-lg border border-border/60 p-3">
+      <Label htmlFor={`l-q-${index}`} className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
+        {t("learn.fCheckN", { n: index + 1 })}
+        {ai && (
+          <span title={t("learn.aiFilled")} className="inline-flex text-ai-foreground">
+            <Sparkles className="size-3.5" />
+          </span>
+        )}
+      </Label>
+      <Input id={`l-q-${index}`} value={value.q} onChange={(e) => onChange({ ...value, q: e.target.value })} />
+      <div className="grid gap-2 md:grid-cols-3">
+        {value.options.map((o, i) => (
+          <label key={i} className={cn("flex items-center gap-2 rounded-lg border p-1.5 pl-2.5", value.answer_index === i && "border-seaglass bg-seaglass-soft")}>
+            <input
+              type="radio"
+              name={`answer-${index}`}
+              aria-label={`${t("learn.fCorrect")} ${i + 1}`}
+              checked={value.answer_index === i}
+              onChange={() => onChange({ ...value, answer_index: i })}
+              className="accent-[var(--color-seaglass)]"
+            />
+            <input
+              aria-label={t("learn.fOption", { n: i + 1 })}
+              placeholder={t("learn.fOption", { n: i + 1 })}
+              value={o}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  options: value.options.map((x, j) => (j === i ? e.target.value : x)),
+                })
+              }
+              className="w-full bg-transparent text-sm outline-none"
+            />
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

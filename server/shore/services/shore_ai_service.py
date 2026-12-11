@@ -45,6 +45,21 @@ class TicketAnalysisSchema(BaseModel):
     suggested_daily_anchor: Optional[str] = Field(None, description="Suggested micro-learning theme for Daily Anchor")
 
 
+class LearningCheckQuestionSchema(BaseModel):
+    q: str
+    options: list[str] = Field(min_length=3, max_length=4)
+    answer_index: int = Field(ge=0)
+
+
+class LearningCheckQuizSchema(BaseModel):
+    questions: list[LearningCheckQuestionSchema] = Field(min_length=3, max_length=3)
+
+
+class LearningRelevanceSchema(BaseModel):
+    relevant: bool
+    reason: str = Field(..., description="Short explanation for shore reviewers")
+
+
 class LearningDraftSchema(BaseModel):
     title: str = Field(..., description="Concise learning campaign title")
     summary: str = Field(..., description="One short headline for the lesson")
@@ -357,6 +372,114 @@ Return ONLY valid JSON matching this schema exactly:
         "model": "deterministic-fallback",
         "generated_at": now_iso,
     }
+
+
+def assess_learning_relevance(
+    incident_context: str,
+    title: str,
+    context: str,
+    situation: str,
+) -> Dict[str, Any]:
+    """Checks whether an AI draft still matches the source incident / topic."""
+    schema_hint = json.dumps({"relevant": True, "reason": "string"})
+    prompt = f"""
+You are a fleet safety superintendent reviewing a microlearning draft before publish.
+
+Source incident context (anonymized):
+{incident_context[:1200]}
+
+Draft title: {title}
+Draft context bullets:
+{context[:800]}
+Draft situation bullets:
+{situation[:800]}
+
+Decide if the draft is on-topic and would teach the right lesson for that incident.
+Flag relevant=false when the draft is generic filler, unrelated, or contradicts the incident.
+
+Return ONLY JSON matching:
+{schema_hint}
+"""
+    parsed, model_label = _generate_structured(prompt, LearningRelevanceSchema, temperature=0.2)
+    if parsed:
+        return {
+            "relevant": bool(parsed.relevant),
+            "reason": parsed.reason,
+            "model": model_label,
+        }
+    lower_ctx = incident_context.lower()
+    title_l = title.lower()
+    if title_l and any(w in title_l for w in lower_ctx.split()[:8] if len(w) > 4):
+        return {"relevant": True, "reason": "Title overlaps incident keywords.", "model": "heuristic"}
+    return {
+        "relevant": True,
+        "reason": "Could not verify automatically — review the draft before publishing.",
+        "model": "heuristic",
+    }
+
+
+def generate_learning_check_questions(
+    title: str,
+    context: str,
+    situation: str,
+    do_points: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Three multiple-choice checks tied to the lesson body."""
+    dos = "\n".join(f"- {d}" for d in (do_points or [])[:4])
+    schema_hint = json.dumps(
+        {
+            "questions": [
+                {"q": "string", "options": ["a", "b", "c"], "answer_index": 1},
+            ]
+        }
+    )
+    prompt = f"""
+Write exactly 3 multiple-choice comprehension questions for this shipboard microlearning.
+Each question must have exactly 3 answer options and one correct answer_index (0-based).
+Questions must test understanding of the lesson — not trivia unrelated to safety actions.
+
+Title: {title}
+Context:
+{context[:600]}
+Situation:
+{situation[:600]}
+Do points:
+{dos}
+
+Return ONLY JSON matching:
+{schema_hint}
+"""
+    parsed, model_label = _generate_structured(prompt, LearningCheckQuizSchema, temperature=0.35)
+    if parsed:
+        out: List[Dict[str, Any]] = []
+        for q in parsed.questions[:3]:
+            opts = [str(o).strip() for o in q.options if str(o).strip()][:3]
+            if len(opts) < 3 or not q.q.strip():
+                continue
+            idx = max(0, min(int(q.answer_index), len(opts) - 1))
+            out.append({"q": q.q.strip(), "options": opts, "answer_index": idx})
+        if len(out) >= 3:
+            return out[:3]
+        del model_label
+
+    base_q = title or "this lesson"
+    return [
+        {
+            "q": f"What is the main hazard focus of “{base_q[:80]}”?",
+            "options": ["Routine housekeeping", "The hazard described in the lesson", "Passenger services"],
+            "answer_index": 1,
+        },
+        {
+            "q": "Before you act, what should you verify first?",
+            "options": ["Speed of the job", "Isolation / controls / supervisor awareness", "Meal break timing"],
+            "answer_index": 1,
+        },
+        {
+            "q": "When unsure during similar work, what is the safest choice?",
+            "options": ["Keep going and report later", "Stop work and make the area safe", "Ask a friend to guess"],
+            "answer_index": 1,
+        },
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -132,7 +132,11 @@ export const useLearnings = () => {
 };
 export function useLearningAck() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (v: { id: string; body: { opened?: boolean; acked?: boolean; check_answer?: number } }) => sendOrQueue("learning_ack", v), onSuccess: () => qc.invalidateQueries({ queryKey: qk.learnings }) });
+  return useMutation({
+    mutationFn: (v: { id: string; body: { opened?: boolean; acked?: boolean; check_answer?: number; check_answers?: number[] } }) =>
+      sendOrQueue("learning_ack", v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.learnings }),
+  });
 }
 export const useInbox = () => useQuery({ queryKey: qk.inbox, queryFn: content.inbox });
 export function useInboxRead() { const qc = useQueryClient(); return useMutation({ mutationFn: content.inboxRead, onSuccess: () => qc.invalidateQueries({ queryKey: qk.inbox }) }); }

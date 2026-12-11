@@ -41,7 +41,11 @@ from db_models import (
 )
 from db import get_db
 from security import require_shore_role
-from services.shore_ai_service import generate_learning_draft
+from services.shore_ai_service import (
+    generate_learning_draft,
+    assess_learning_relevance,
+    generate_learning_check_questions,
+)
 from services.similarity_service import find_corpus_precedents_for_learning
 from services.maritime_news_service import pick_news_for_near_miss
 
@@ -67,6 +71,7 @@ class LearningCreateRequest(BaseModel):
     do_points: Optional[List[str]] = None
     dont_points: Optional[List[str]] = None
     check_question: Optional[Dict[str, Any]] = None
+    check_questions: Optional[List[Dict[str, Any]]] = None
     audience: Optional[Dict[str, Any]] = None
     priority: Optional[str] = "normal"
     tags: Optional[Union[Dict[str, Any], List[str], str]] = None
@@ -87,6 +92,7 @@ class LearningPatchRequest(BaseModel):
     do_points: Optional[List[str]] = None
     dont_points: Optional[List[str]] = None
     check_question: Optional[Dict[str, Any]] = None
+    check_questions: Optional[List[Dict[str, Any]]] = None
     audience: Optional[Dict[str, Any]] = None
     priority: Optional[str] = None
     tags: Optional[Union[Dict[str, Any], List[str], str]] = None
@@ -179,11 +185,21 @@ def serialize_shore_learning(learning: LearningModel) -> Dict[str, Any]:
         "Do not bypass burst protection safety sleeves or whip checks",
         "Never stand in direct spray line or snap-back danger zones"
     ]
-    check_question = extra.get("check_question") or {
+    default_cq = {
         "q": "What tool should you use to test for suspected hydraulic pinhole leaks?",
         "options": ["Gloved hand", "Piece of cardboard or wood", "Flashlight inspection"],
-        "answer_index": 1
+        "answer_index": 1,
     }
+    check_questions = extra.get("check_questions")
+    if not isinstance(check_questions, list) or not check_questions:
+        cq_single = extra.get("check_question") if isinstance(extra.get("check_question"), dict) else default_cq
+        check_questions = [cq_single]
+    check_question = (
+        extra.get("check_question")
+        if isinstance(extra.get("check_question"), dict)
+        else check_questions[0]
+    )
+    content_relevance = extra.get("content_relevance")
     audience = extra.get("audience") or {
         "mode": "all" if not vessel_ids else "vessels",
         "vessel_ids": vessel_ids
@@ -230,6 +246,8 @@ def serialize_shore_learning(learning: LearningModel) -> Dict[str, Any]:
         "do_points": do_points,
         "dont_points": dont_points,
         "check_question": check_question,
+        "check_questions": check_questions[:3],
+        "content_relevance": content_relevance,
         "audience": audience,
         "rank_filter": extra.get("rank_filter", "all"),
         "priority": priority,
@@ -329,6 +347,7 @@ def create_shore_learning(req: LearningCreateRequest, db: Session = Depends(get_
         "do_points": req.do_points or [],
         "dont_points": req.dont_points or [],
         "check_question": req.check_question or {},
+        "check_questions": req.check_questions or ([req.check_question] if req.check_question else []),
         "audience": req.audience or {"mode": "all", "vessel_ids": vessel_ids},
         "priority": req.priority or "normal",
         "tags": req.tags or {"tool": "Hydraulics", "area": "Deck Safety", "situation": "Operations"},
@@ -398,6 +417,10 @@ def update_shore_learning(
         extra["dont_points"] = req.dont_points
     if req.check_question is not None:
         extra["check_question"] = req.check_question
+    if req.check_questions is not None:
+        extra["check_questions"] = req.check_questions
+        if req.check_questions:
+            extra["check_question"] = req.check_questions[0]
     if req.audience is not None:
         extra["audience"] = req.audience
         if isinstance(req.audience, dict) and "vessel_ids" in req.audience:
@@ -460,11 +483,6 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             "Do not bypass safety sleeves, whip checks, or relief valves",
             "Never stand in spray or snap-back danger zones",
         ]
-        check_question = {
-            "q": f"What must be verified before work near {topic}?",
-            "options": ["Begin immediately", "Isolation / permit controls", "Skip briefing"],
-            "answer_index": 1,
-        }
     else:
         topic = req.topic or "Hydraulic Line Isolation"
         incident_context = req.incident_context or "Incident context and hazard conditions on board."
@@ -481,12 +499,6 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             "Never bypass hydraulic pressure relief valves",
             "Do not begin maintenance without approved permit to work",
         ]
-        check_question = {
-            "q": "What should be verified before unscrewing high-pressure hydraulic connections?",
-            "options": ["Pressure bleed down to 0 bar", "Oil level in sight glass", "Ambient temperature"],
-            "answer_index": 0,
-        }
-
     precedent_query = " ".join(
         filter(
             None,
@@ -538,12 +550,22 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             if i < len(suggested) and suggested[i]:
                 tags[key] = str(suggested[i]).replace("_", " ")
 
+    check_questions = generate_learning_check_questions(title, context, situation, do_points)
+    check_question = check_questions[0] if check_questions else {
+        "q": "What is the safest first action?",
+        "options": ["Keep working", "Stop and make safe", "Wait until next watch"],
+        "answer_index": 1,
+    }
+    relevance = assess_learning_relevance(incident_context, title, context, situation)
+
     extra = {
         "context": context,
         "situation": situation,
         "do_points": do_points,
         "dont_points": dont_points,
         "check_question": check_question,
+        "check_questions": check_questions,
+        "content_relevance": relevance,
         "audience": {"mode": "all", "vessel_ids": []},
         "priority": priority,
         "tags": tags,
@@ -557,6 +579,7 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             "do_points",
             "dont_points",
             "check_question",
+            "check_questions",
             "tags",
             *(["precedent_incidents"] if precedent_incidents else []),
             *(["industry_news"] if industry_news else []),
@@ -736,6 +759,7 @@ def publish_learning(learning_id: str, db: Session = Depends(get_db)):
             "do_points",
             "dont_points",
             "check_question",
+            "check_questions",
             "priority",
             "tags",
             "precedent_incidents",

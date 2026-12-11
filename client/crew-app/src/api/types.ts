@@ -143,6 +143,7 @@ export interface Learning {
   dont_points: string[];
   media?: { kind?: "image" | "gif" | "video"; url?: string } | null;
   check_question: { q: string; options: string[]; answer_index: number };
+  check_questions?: { q: string; options: string[]; answer_index: number }[];
   priority: "normal" | "urgent";
   acked: boolean;
   created_at: string;
@@ -250,5 +251,11 @@ export interface PairDeviceResponse {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string,
+  ) {
+    super(message);
+  }
 }

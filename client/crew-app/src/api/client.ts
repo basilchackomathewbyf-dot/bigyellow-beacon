@@ -93,11 +93,19 @@ export async function api<T>(
   // #endregion
     const text = await res.text();
     let message = text;
+    let code: string | undefined;
     try {
-      const parsed = JSON.parse(text);
-      message = parsed.error || (typeof parsed.detail === "string" ? parsed.detail : (parsed.detail ? JSON.stringify(parsed.detail) : text));
+      const parsed = JSON.parse(text) as { error?: string; detail?: unknown };
+      const detail = parsed.detail;
+      if (detail && typeof detail === "object" && detail !== null) {
+        const d = detail as { error?: string; code?: string };
+        message = d.error || message;
+        code = d.code;
+      } else {
+        message = parsed.error || (typeof detail === "string" ? detail : text);
+      }
     } catch {}
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

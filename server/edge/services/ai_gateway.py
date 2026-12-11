@@ -79,6 +79,34 @@ class SafetyRailTriggeredException(Exception):
         super().__init__(self.message)
 
 
+NOT_NEAR_MISS_MESSAGE = (
+    "This doesn't look like a safety near-miss or hazard report. "
+    "Beacon is for reporting unsafe acts, conditions, or close calls on board."
+)
+
+
+class NotNearMissException(Exception):
+    def __init__(self, message: str = NOT_NEAR_MISS_MESSAGE):
+        self.message = message
+        super().__init__(self.message)
+
+
+_NEAR_MISS_SAFETY_HINTS = re.compile(
+    r"\b(near[\s-]?miss|hazard|unsafe|incident|accident|injur|hurt|damag|leak|slip|trip|fall|"
+    r"fire|smoke|explosion|collision|allision|mooring|crane|lift|winch|snap[\s-]?back|"
+    r"electr|shock|gas|toxic|chemical|spill|flooding|enclosed\s+space|confined|"
+    r"ppe|barricad|lockout|tagout|permit|machinery|equipment\s+fail|malfunction|"
+    r"almost\s+hit|nearly|could\s+have\s+(been|caused)|close\s+call)\b",
+    re.IGNORECASE,
+)
+
+_OFF_TOPIC_HINTS = re.compile(
+    r"\b(lunch|dinner|breakfast|pizza|recipe|coffee|football|cricket|movie|netflix|"
+    r"birthday|holiday\s+plan|shopping|joke|meme|weather\s+is\s+nice|how\s+are\s+you)\b",
+    re.IGNORECASE,
+)
+
+
 class AIGateway:
     def __init__(self):
         self.generate_url = f"{OLLAMA_HOST}/api/generate"
@@ -91,6 +119,104 @@ class AIGateway:
     # ------------------------------------------------------------------
     # Safety rails
     # ------------------------------------------------------------------
+    def _heuristic_is_near_miss_text(self, text: str) -> bool:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return False
+        if _OFF_TOPIC_HINTS.search(cleaned) and not _NEAR_MISS_SAFETY_HINTS.search(cleaned):
+            return False
+        if _NEAR_MISS_SAFETY_HINTS.search(cleaned):
+            return True
+        if len(cleaned) < 12:
+            return False
+        return True
+
+    async def validate_near_miss_report(
+        self,
+        text: str,
+        photo_bytes_list: Optional[List[bytes]] = None,
+    ) -> None:
+        """
+        Rejects reports that are clearly not maritime near-miss / hazard submissions.
+        Raises NotNearMissException when content is off-topic.
+        """
+        if photo_bytes_list:
+            is_nm, reason = await self._classify_near_miss_photos(photo_bytes_list, text)
+            if not is_nm:
+                raise NotNearMissException(reason or NOT_NEAR_MISS_MESSAGE)
+            return
+
+        cleaned = (text or "").strip()
+        if not cleaned:
+            raise NotNearMissException(
+                "Add a short description, voice note, or photo showing the hazard or near-miss."
+            )
+
+        prompt = (
+            "You are a maritime safety triage assistant on a merchant ship.\n"
+            "Decide if the crew input describes a near-miss, hazard, unsafe act, unsafe condition, "
+            "equipment failure, or other safety incident worth reporting in Beacon.\n"
+            "Reject casual chat, meals, entertainment, HR/pay issues, or unrelated topics.\n"
+            'Return ONLY JSON: {"is_near_miss": boolean, "user_message": "one short sentence if false"}.\n\n'
+            f"Crew input:\n{cleaned[:2000]}"
+        )
+        raw, _ = await self._generate(
+            prompt,
+            temperature=0.1,
+            json_mode=True,
+            ollama_model=OLLAMA_STRUCTURE_MODEL,
+        )
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("is_near_miss") is False:
+                    msg = str(parsed.get("user_message") or "").strip() or NOT_NEAR_MISS_MESSAGE
+                    raise NotNearMissException(msg)
+                if parsed.get("is_near_miss") is True:
+                    return
+            except json.JSONDecodeError:
+                pass
+
+        if not self._heuristic_is_near_miss_text(cleaned):
+            raise NotNearMissException(NOT_NEAR_MISS_MESSAGE)
+
+    async def _classify_near_miss_photos(
+        self,
+        photo_bytes_list: List[bytes],
+        text_hint: str = "",
+    ) -> tuple:
+        prompt = (
+            "You are a maritime safety assistant reviewing photos from a merchant ship.\n"
+            "Decide if the image(s) show a safety hazard, near-miss situation, unsafe condition, "
+            "or equipment/defect that should be reported.\n"
+            "Reject selfies, food, recreational scenes, documents unrelated to safety, or generic scenery "
+            "with no hazard visible.\n"
+            'Return ONLY JSON: {"is_near_miss": boolean, "user_message": "one short sentence if false"}.\n'
+        )
+        if text_hint.strip():
+            prompt += f"\nCrew note: {text_hint.strip()[:500]}\n"
+        raw, _ = await self._generate(
+            prompt,
+            temperature=0.1,
+            json_mode=True,
+            images=photo_bytes_list[:3],
+            ollama_model=OLLAMA_VISION_MODEL,
+            backend_chain=self._vision_backend_chain(),
+            gemini_model=GEMINI_VISION_MODEL,
+        )
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    is_nm = bool(parsed.get("is_near_miss"))
+                    msg = str(parsed.get("user_message") or "").strip()
+                    return is_nm, msg
+            except json.JSONDecodeError:
+                pass
+        if text_hint.strip() and self._heuristic_is_near_miss_text(text_hint):
+            return True, ""
+        return False, NOT_NEAR_MISS_MESSAGE
+
     def check_safety_rails(self, text: str) -> bool:
         """
         Runs pre- and post-inference safety rails.

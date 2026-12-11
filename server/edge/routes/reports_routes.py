@@ -30,7 +30,7 @@ from auth import get_current_edge_user, require_edge_role
 from security import generate_reporter_ref
 from services.pii_scrub import scrub_pii, strip_exif
 from services.sse_manager import sse_manager
-from services.ai_gateway import ai_gateway, SafetyRailTriggeredException
+from services.ai_gateway import ai_gateway, SafetyRailTriggeredException, NotNearMissException
 from routes.auth_routes import resolve_crew_name
 
 router = APIRouter(prefix="/reports", tags=["Edge Ticket Reports"])
@@ -464,6 +464,20 @@ async def structure_draft(
 
     if not draft.get("transcript_original"):
         draft["transcript_original"] = native_source
+
+    photo_bytes_for_guard: List[bytes] = []
+    for p in draft.get("photos") or []:
+        photo_path = UPLOADS_DIR / p.get("filename", "")
+        if photo_path.exists():
+            photo_bytes_for_guard.append(photo_path.read_bytes())
+
+    try:
+        await ai_gateway.validate_near_miss_report(text, photo_bytes_for_guard or None)
+    except NotNearMissException as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": e.message, "code": "not_near_miss"},
+        )
 
     try:
         struct_res = await ai_gateway.structure_near_miss_report(draft_id, text, db=db)
