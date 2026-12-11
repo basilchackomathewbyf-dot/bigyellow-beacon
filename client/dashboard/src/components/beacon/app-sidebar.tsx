@@ -1,25 +1,33 @@
 import { Link } from "@tanstack/react-router";
-import { BookOpenCheck, Inbox, LayoutDashboard, Ship } from "lucide-react";
+import { BookOpenCheck, Bot, Inbox, LayoutDashboard, Ship } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { useTranslation } from "react-i18next";
+import { useAgentSessions, useAgentStatus } from "@/hooks/use-agent";
 import { useTickets } from "@/hooks/use-tickets";
 import { useAuth } from "@/lib/auth-store";
 
 const linkCls =
   "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
-const activeCls = "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_3px_0_0_var(--color-sidebar-primary)]";
+const activeCls =
+  "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_3px_0_0_var(--color-sidebar-primary)]";
 
 export function AppSidebar() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { data: newTickets } = useTickets({ status: "NEW" });
+  const { data: agentStatus } = useAgentStatus();
+  const agentOn = agentStatus?.agent === "on";
+  const { data: agentSessions } = useAgentSessions(agentOn);
+  const waiting = agentSessions?.filter((s) => s.status === "WAITING").length ?? 0;
 
   return (
     <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col bg-sidebar px-3 py-5 max-lg:w-16">
       <div className="mb-8 flex items-center gap-2.5 px-2">
         <img src={logo} alt="" width={36} height={36} className="size-9 shrink-0 drop-shadow-sm" />
         <div className="max-lg:hidden">
-          <div className="font-semibold tracking-tight text-sidebar-accent-foreground">{t("app.name")}</div>
+          <div className="font-semibold tracking-tight text-sidebar-accent-foreground">
+            {t("app.name")}
+          </div>
           <div className="text-[11px] text-sidebar-foreground/70">{t("app.tagline")}</div>
         </div>
       </div>
@@ -41,9 +49,22 @@ export function AppSidebar() {
           <BookOpenCheck className="size-4 shrink-0" aria-hidden />
           <span className="max-lg:hidden">{t("nav.learnings")}</span>
         </Link>
+        {agentOn && (
+          <Link to="/agents" className={linkCls} activeProps={{ className: activeCls }}>
+            <Bot className="size-4 shrink-0" aria-hidden />
+            <span className="flex-1 max-lg:hidden">{t("nav.agents")}</span>
+            {waiting > 0 && (
+              <span className="rounded-full bg-sidebar-primary px-1.5 text-[11px] font-semibold tabular-nums text-sidebar-primary-foreground max-lg:hidden">
+                {waiting}
+              </span>
+            )}
+          </Link>
+        )}
         {user?.role === "admin" && (
           <>
-            <div className="mt-6 mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60 max-lg:hidden">{t("nav.settings")}</div>
+            <div className="mt-6 mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60 max-lg:hidden">
+              {t("nav.settings")}
+            </div>
             <Link to="/settings/vessels" className={linkCls} activeProps={{ className: activeCls }}>
               <Ship className="size-4 shrink-0" aria-hidden />
               <span className="max-lg:hidden">{t("nav.vessels")}</span>

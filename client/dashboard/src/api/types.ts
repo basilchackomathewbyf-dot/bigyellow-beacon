@@ -38,7 +38,8 @@ export type HazardType =
   | "other";
 export type IsmCategory = "unsafe_act" | "unsafe_condition" | "equipment_failure" | "procedure_gap";
 export type Severity = 1 | 2 | 3 | 4 | 5;
-export type OnboardStatus = "SUBMITTED" | "ACKNOWLEDGED" | "ACTION_IN_PROGRESS" | "RESOLVED_ON_BOARD";
+export type OnboardStatus =
+  "SUBMITTED" | "ACKNOWLEDGED" | "ACTION_IN_PROGRESS" | "RESOLVED_ON_BOARD";
 export type ShoreStatus = "NEW" | "IN_REVIEW" | "REJECTED" | "CLOSED";
 export type RejectReason = "duplicate" | "not_near_miss" | "insufficient_info" | "out_of_scope";
 
@@ -97,7 +98,13 @@ export interface Analysis {
   contributing_factors: string[];
   ism_check: { current: IsmCategory; suggested: IsmCategory; reason: string };
   severity_check: { current: Severity; suggested: Severity; reason: string };
-  similar_tickets: { ticket_id: string; ticket_no: string; vessel: string; title: string; score: number }[];
+  similar_tickets: {
+    ticket_id: string;
+    ticket_no: string;
+    vessel: string;
+    title: string;
+    score: number;
+  }[];
   corpus_matches: { source: string; title: string; url: string; why_relevant: string }[];
   recommendations: { type: "corrective" | "preventive"; text: string }[];
   suggest_learning: boolean;
@@ -156,7 +163,10 @@ export interface Learning {
   published_at?: string;
   updated_at: string;
 }
-export type LearningInput = Omit<Learning, "id" | "status" | "stats" | "published_at" | "updated_at">;
+export type LearningInput = Omit<
+  Learning,
+  "id" | "status" | "stats" | "published_at" | "updated_at"
+>;
 export type LearningDraft = Pick<
   Learning,
   "title" | "context" | "situation" | "do_points" | "dont_points" | "check_question" | "tags"
@@ -181,6 +191,72 @@ export interface FleetOverview {
   }[];
   last_ship_sync_at: string;
 }
+// ---- Agent sessions (one per near-miss; the agent proposes, a person decides) ----
+export type AgentSessionStatus =
+  "WAITING" | "CHANGES_REQUESTED" | "AGREED" | "DISMISSED" | "FAILED";
+export type AgentMessageRole = "agent" | "reviewer" | "system";
+export type AgentMessageKind =
+  "proposal" | "agree" | "disagree" | "suggest" | "regenerate" | "status" | "assessment";
+
+export interface AgentFieldSuggestion {
+  suggested: string;
+  reason: string;
+}
+export interface AgentLessonDraft {
+  title: string;
+  context: string;
+  situation: string;
+  do_points: string[];
+  dont_points: string[];
+  check_question: string;
+  check_options: string[];
+  check_answer_index: number;
+  priority: "normal" | "urgent";
+}
+export interface AgentProposal {
+  decision: "accept" | "reject";
+  decision_reason: string;
+  reject_reason_code?: string | null;
+  severity_suggestion: AgentFieldSuggestion;
+  ism_suggestion: AgentFieldSuggestion;
+  reply: string;
+  audience_mode: "none" | "all" | "vessels";
+  audience_vessel_ids: string[];
+  audience_reason: string;
+  rank_filter: string;
+  lesson: AgentLessonDraft;
+}
+export interface AgentMessage {
+  id: string;
+  role: AgentMessageRole;
+  kind: AgentMessageKind;
+  body: string;
+  payload?: AgentProposal | Record<string, unknown> | null;
+  version: number;
+  model?: string | null;
+  created_at: string;
+}
+export interface AgentSession {
+  id: string;
+  ticket_id: string;
+  ticket_no: string | null;
+  ticket_title: string | null;
+  vessel_name: string | null;
+  status: AgentSessionStatus;
+  learning_id: string | null;
+  proposal_version: number | null;
+  model: string | null;
+  proposal: AgentProposal | null;
+  created_at: string | null;
+  updated_at: string | null;
+  messages?: AgentMessage[];
+}
+export interface AgentChannelStatus {
+  agent: "on" | "off";
+  teams: "on" | "off";
+  whatsapp: "on" | "off";
+}
+
 export interface HazardCluster {
   id: string;
   label: string;

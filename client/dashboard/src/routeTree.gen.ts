@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ShellRouteImport } from './routes/_shell'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ShellFleetRouteImport } from './routes/_shell.fleet'
+import { Route as ShellAgentsIndexRouteImport } from './routes/_shell.agents.index'
+import { Route as ShellAgentsSessionIdRouteImport } from './routes/_shell.agents.$sessionId'
 import { Route as ShellLearningsIndexRouteImport } from './routes/_shell.learnings.index'
 import { Route as ShellLearningsLearningIdRouteImport } from './routes/_shell.learnings.$learningId'
 import { Route as ShellLearningsNewRouteImport } from './routes/_shell.learnings.new'
@@ -37,6 +39,16 @@ const LoginRoute = LoginRouteImport.update({
 const ShellFleetRoute = ShellFleetRouteImport.update({
   id: '/fleet',
   path: '/fleet',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellAgentsIndexRoute = ShellAgentsIndexRouteImport.update({
+  id: '/agents/',
+  path: '/agents/',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellAgentsSessionIdRoute = ShellAgentsSessionIdRouteImport.update({
+  id: '/agents/$sessionId',
+  path: '/agents/$sessionId',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellLearningsIndexRoute = ShellLearningsIndexRouteImport.update({
@@ -75,10 +87,12 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/fleet': typeof ShellFleetRoute
+  '/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/learnings/new': typeof ShellLearningsNewRoute
   '/settings/vessels': typeof ShellSettingsVesselsRoute
   '/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
+  '/agents/': typeof ShellAgentsIndexRoute
   '/learnings/': typeof ShellLearningsIndexRoute
   '/tickets/': typeof ShellTicketsIndexRoute
 }
@@ -86,10 +100,12 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/fleet': typeof ShellFleetRoute
+  '/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/learnings/new': typeof ShellLearningsNewRoute
   '/settings/vessels': typeof ShellSettingsVesselsRoute
   '/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
+  '/agents': typeof ShellAgentsIndexRoute
   '/learnings': typeof ShellLearningsIndexRoute
   '/tickets': typeof ShellTicketsIndexRoute
 }
@@ -99,10 +115,12 @@ export interface FileRoutesById {
   '/_shell': typeof ShellRouteWithChildren
   '/login': typeof LoginRoute
   '/_shell/fleet': typeof ShellFleetRoute
+  '/_shell/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/_shell/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/_shell/learnings/new': typeof ShellLearningsNewRoute
   '/_shell/settings/vessels': typeof ShellSettingsVesselsRoute
   '/_shell/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
+  '/_shell/agents/': typeof ShellAgentsIndexRoute
   '/_shell/learnings/': typeof ShellLearningsIndexRoute
   '/_shell/tickets/': typeof ShellTicketsIndexRoute
 }
@@ -112,10 +130,12 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/fleet'
+    | '/agents/$sessionId'
     | '/learnings/$learningId'
     | '/learnings/new'
     | '/settings/vessels'
     | '/tickets/$ticketId'
+    | '/agents/'
     | '/learnings/'
     | '/tickets/'
   fileRoutesByTo: FileRoutesByTo
@@ -123,10 +143,12 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/fleet'
+    | '/agents/$sessionId'
     | '/learnings/$learningId'
     | '/learnings/new'
     | '/settings/vessels'
     | '/tickets/$ticketId'
+    | '/agents'
     | '/learnings'
     | '/tickets'
   id:
@@ -135,10 +157,12 @@ export interface FileRouteTypes {
     | '/_shell'
     | '/login'
     | '/_shell/fleet'
+    | '/_shell/agents/$sessionId'
     | '/_shell/learnings/$learningId'
     | '/_shell/learnings/new'
     | '/_shell/settings/vessels'
     | '/_shell/tickets/$ticketId'
+    | '/_shell/agents/'
     | '/_shell/learnings/'
     | '/_shell/tickets/'
   fileRoutesById: FileRoutesById
@@ -177,6 +201,20 @@ declare module '@tanstack/react-router' {
       path: '/fleet'
       fullPath: '/fleet'
       preLoaderRoute: typeof ShellFleetRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/agents/': {
+      id: '/_shell/agents/'
+      path: '/agents'
+      fullPath: '/agents/'
+      preLoaderRoute: typeof ShellAgentsIndexRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/agents/$sessionId': {
+      id: '/_shell/agents/$sessionId'
+      path: '/agents/$sessionId'
+      fullPath: '/agents/$sessionId'
+      preLoaderRoute: typeof ShellAgentsSessionIdRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/learnings/': {
@@ -226,20 +264,24 @@ declare module '@tanstack/react-router' {
 
 interface ShellRouteChildren {
   ShellFleetRoute: typeof ShellFleetRoute
+  ShellAgentsSessionIdRoute: typeof ShellAgentsSessionIdRoute
   ShellLearningsLearningIdRoute: typeof ShellLearningsLearningIdRoute
   ShellLearningsNewRoute: typeof ShellLearningsNewRoute
   ShellSettingsVesselsRoute: typeof ShellSettingsVesselsRoute
   ShellTicketsTicketIdRoute: typeof ShellTicketsTicketIdRoute
+  ShellAgentsIndexRoute: typeof ShellAgentsIndexRoute
   ShellLearningsIndexRoute: typeof ShellLearningsIndexRoute
   ShellTicketsIndexRoute: typeof ShellTicketsIndexRoute
 }
 
 const ShellRouteChildren: ShellRouteChildren = {
   ShellFleetRoute: ShellFleetRoute,
+  ShellAgentsSessionIdRoute: ShellAgentsSessionIdRoute,
   ShellLearningsLearningIdRoute: ShellLearningsLearningIdRoute,
   ShellLearningsNewRoute: ShellLearningsNewRoute,
   ShellSettingsVesselsRoute: ShellSettingsVesselsRoute,
   ShellTicketsTicketIdRoute: ShellTicketsTicketIdRoute,
+  ShellAgentsIndexRoute: ShellAgentsIndexRoute,
   ShellLearningsIndexRoute: ShellLearningsIndexRoute,
   ShellTicketsIndexRoute: ShellTicketsIndexRoute,
 }
