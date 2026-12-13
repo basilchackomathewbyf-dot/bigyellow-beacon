@@ -14,6 +14,7 @@ export const qk = {
     status: ["agent", "status"] as const,
     sessions: ["agent", "sessions"] as const,
     session: (id: string) => ["agent", "sessions", id] as const,
+    chat: ["agent", "chat"] as const,
   },
   fleet: { overview: ["fleet", "overview"] as const, clusters: ["fleet", "clusters"] as const },
   vessels: ["vessels"] as const,

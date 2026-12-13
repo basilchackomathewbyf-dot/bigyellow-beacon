@@ -2,7 +2,7 @@
 import { USE_MOCK } from "../config";
 import { request } from "../client";
 import { mock } from "../mock/db";
-import type { AgentChannelStatus, AgentSession, Learning } from "../types";
+import type { AgentChannelStatus, AgentChatReply, AgentSession, Learning } from "../types";
 
 // GET /agent/status
 export function getAgentStatus(): Promise<AgentChannelStatus> {
@@ -48,6 +48,13 @@ export function regenerateAgentSession(id: string): Promise<AgentSession> {
 // POST /agent/sessions/{id}/publish
 export function publishAgentSession(id: string): Promise<Learning | AgentSession> {
   return USE_MOCK ? mock.agentPublish(id) : request("POST", `/agent/sessions/${id}/publish`);
+}
+
+// POST /agent/chat
+export function sendAgentChat(message: string, sessionId?: string): Promise<AgentChatReply> {
+  return USE_MOCK
+    ? mock.agentChat(message, sessionId)
+    : request("POST", "/agent/chat", { body: { message, session_id: sessionId ?? null } });
 }
 
 // POST /agent/sessions/{id}/ask

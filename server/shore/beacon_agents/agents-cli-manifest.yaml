@@ -1,0 +1,12 @@
+name: "agents"
+language: "python"
+framework: "google-adk"
+region: "us-central1"
+agent_directory: "app"
+create_params:
+  root_agent_name: "agents"
+  app_name: "agents"
+  deployment_target: "agent_runtime"
+  session_type: "none"
+  agent_runtime:
+    identity_default: "agent_identity"

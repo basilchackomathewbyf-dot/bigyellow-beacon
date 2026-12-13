@@ -72,6 +72,13 @@ export const useAgentAsk = () =>
     "agents.toast.asked",
   );
 
+export function useAgentChat() {
+  return useMutation({
+    mutationFn: (v: { message: string; sessionId?: string }) =>
+      api.sendAgentChat(v.message, v.sessionId),
+  });
+}
+
 export function useAgentPublish() {
   const qc = useQueryClient();
   const { t } = useTranslation();

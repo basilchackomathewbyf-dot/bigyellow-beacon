@@ -304,6 +304,11 @@ export interface AgentChannelStatus {
   teams: "on" | "off";
   whatsapp: "on" | "off";
 }
+export interface AgentChatReply {
+  session_id: string;
+  reply: string;
+  model: string | null;
+}
 
 export interface HazardCluster {
   id: string;

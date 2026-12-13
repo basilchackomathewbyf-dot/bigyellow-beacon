@@ -1,6 +1,7 @@
 // In-memory mock backend. State persists in sessionStorage for the session.
 import type {
   AgentChannelStatus,
+  AgentChatReply,
   AgentProposal,
   AgentSession,
   Analysis,
@@ -669,6 +670,12 @@ export const mock = {
       throw new Error("Publish needs an agreed session with a saved lesson draft");
     return mock.publishLearning(s.learning_id);
   },
+  agentChat: (message: string, sessionId?: string) =>
+    respond<AgentChatReply>(() => ({
+      session_id: sessionId || "mock-agents-chat",
+      reply: `Noted: ${message}. I can look up a ticket, draft a lesson, or count the queue. Nothing is applied until you confirm.`,
+      model: "fake/mock-agent",
+    })),
   agentAsk: (id: string, text: string) =>
     mock.agentSessionAction(id, (s, d) => {
       const t = d.tickets.find((x) => x.id === s.ticket_id);

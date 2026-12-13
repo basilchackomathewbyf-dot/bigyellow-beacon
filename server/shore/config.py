@@ -82,6 +82,16 @@ STABILITY_AI_HEIGHT = int(os.getenv("STABILITY_AI_HEIGHT", "1024"))
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")
 GEMINI_IMAGE_LOCATION = os.getenv("GEMINI_IMAGE_LOCATION", "global")
 
+# Memory Bank lives on the deployed reasoning engine. Leave the engine id
+# empty to keep chat memory in process. GOOGLE_CLOUD_AGENT_ENGINE_PROJECT
+# points shore-api at that engine without turning ticket analysis onto Vertex.
+GOOGLE_CLOUD_AGENT_ENGINE_ID = os.getenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "")
+GOOGLE_CLOUD_AGENT_ENGINE_PROJECT = os.getenv("GOOGLE_CLOUD_AGENT_ENGINE_PROJECT", "")
+GOOGLE_CLOUD_AGENT_ENGINE_LOCATION = os.getenv("GOOGLE_CLOUD_AGENT_ENGINE_LOCATION", "")
+# Shared secret for the deployed agent's read-only tool calls back to shore-api.
+SHORE_AGENT_TOOL_TOKEN = os.getenv("SHORE_AGENT_TOOL_TOKEN", "")
+SHORE_API_URL = os.getenv("SHORE_API_URL", "")
+
 # Reverse Proxy / Gateway subpath prefix (e.g. "/shore" if hosted behind API gateway)
 ROOT_PATH = os.getenv("ROOT_PATH", os.getenv("SHORE_ROOT_PATH", ""))
 

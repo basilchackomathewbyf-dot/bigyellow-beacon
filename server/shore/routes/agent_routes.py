@@ -15,7 +15,7 @@ One session per near-miss ticket. The agent proposes; a shore reviewer decides.
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ from contract.enums import Role
 from db import get_db
 from db_models import AgentSessionModel
 from security import require_shore_role
-from services import agent_service
+from services import agent_chat_service, agent_service
 
 router = APIRouter(prefix="/agent", tags=["Shore Agent Sessions"])
 
@@ -56,6 +56,17 @@ class AgreePayload(BaseModel):
 
 class AskPayload(BaseModel):
     text: str
+
+
+class ChatPayload(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+
+
+def _require_tool_token(request: Request) -> None:
+    expected = app_config.SHORE_AGENT_TOOL_TOKEN
+    if not expected or request.headers.get("X-Agent-Tool-Token") != expected:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error": "Not found"})
 
 
 @router.get("/status")
@@ -163,3 +174,64 @@ def ask(
     result: Dict[str, Any] = agent_service.serialize_session(db, session, with_messages=True)
     result["reply_message_id"] = msg.id
     return result
+
+
+@router.post("/chat")
+async def chat(
+    payload: ChatPayload,
+    user: Any = Depends(_reviewer),
+    db: Session = Depends(get_db),
+):
+    """Common dashboard chatbot. One root agent, memory stored after each turn."""
+    _require_enabled()
+    if not payload.message or not payload.message.strip():
+        raise HTTPException(status_code=422, detail={"error": "Message is required"})
+    user_id = agent_service._user_id(user)
+    try:
+        return await agent_chat_service.run_chat_turn(
+            user_id=user_id,
+            message=payload.message.strip(),
+            session_id=payload.session_id,
+            db=db,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": str(exc), "code": "agent_unavailable"},
+        ) from exc
+
+
+@router.get("/tools/queue")
+def tool_queue(request: Request, db: Session = Depends(get_db)):
+    _require_tool_token(request)
+    from app.tools import bind_shore_db, fleet_queue_status, reset_shore_db
+
+    token = bind_shore_db(db)
+    try:
+        return fleet_queue_status()
+    finally:
+        reset_shore_db(token)
+
+
+@router.get("/tools/ticket")
+def tool_ticket(request: Request, q: str = Query(""), db: Session = Depends(get_db)):
+    _require_tool_token(request)
+    from app.tools import bind_shore_db, reset_shore_db, ticket_brief
+
+    token = bind_shore_db(db)
+    try:
+        return ticket_brief(q)
+    finally:
+        reset_shore_db(token)
+
+
+@router.get("/tools/similar")
+def tool_similar(request: Request, hazard: str = Query(""), db: Session = Depends(get_db)):
+    _require_tool_token(request)
+    from app.tools import bind_shore_db, reset_shore_db, similar_reports
+
+    token = bind_shore_db(db)
+    try:
+        return similar_reports(hazard)
+    finally:
+        reset_shore_db(token)

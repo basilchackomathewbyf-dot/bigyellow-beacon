@@ -4,6 +4,7 @@ import { useAuth } from "@/lib/auth-store";
 import { AppSidebar } from "@/components/beacon/app-sidebar";
 import { TopBar } from "@/components/beacon/top-bar";
 import { DevPanel } from "@/components/beacon/dev-panel";
+import { AgentChat } from "@/components/beacon/agent-chat";
 import { useNewTicketWatcher } from "@/hooks/use-tickets";
 import { USE_MOCK } from "@/api/config";
 
@@ -31,6 +32,7 @@ function ShellLayout() {
         </main>
       </div>
       {USE_MOCK && <DevPanel />}
+      <AgentChat />
     </div>
   );
 }

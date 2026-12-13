@@ -354,6 +354,21 @@ export const en = {
     disabled: "Agent sessions are switched off (SHORE_AGENT_ENABLED=false).",
     failed: "The agent model was unreachable for this ticket. Decide it in the ticket queue.",
     maxVersions: "The agent stops after 3 drafts — decide this one in the studio.",
+    chat: {
+      open: "Ask agents",
+      close: "Close chat",
+      title: "Agents",
+      subtitle: "Near-miss reviews and lesson drafts.",
+      placeholder: "Ticket number or question…",
+      send: "Send",
+      empty: "Enter a ticket number, or ask about a lesson.",
+      you: "You",
+      proposal: "Proposal",
+      reason: "Reason",
+      confirmNote:
+        "A shore reviewer must confirm before anything is accepted, rejected, saved, or published.",
+      thinking: "Looking that up",
+    },
     toast: {
       agreed: "Agreed. Decision applied; lesson saved as a draft.",
       disagreed: "Dismissed. The ticket is unchanged.",

@@ -8,6 +8,8 @@ pyjwt>=2.8.0
 argon2-cffi>=23.1.0
 python-multipart>=0.0.9
 google-genai>=0.1.0
+# ADK root agent `agents`, sub-agents, and Memory Bank callbacks.
+google-adk>=1.16.0
 psycopg2-binary>=2.9.9
 pgvector>=0.3.0
 httpx>=0.27.0
