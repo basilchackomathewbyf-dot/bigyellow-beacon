@@ -41,7 +41,7 @@ function LearningsPage() {
           </Button>
         }
       />
-      <div className="surface-card overflow-hidden">
+      <div className="surface-card overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/50">
             <tr>
@@ -61,7 +61,12 @@ function LearningsPage() {
               </td></tr>
             )}
             {data?.map((l) => {
-              const ack = l.stats.opened ? l.stats.acknowledged / l.stats.opened : 0;
+              const opened = l.stats?.opened ?? 0;
+              const acknowledged = l.stats?.acknowledged ?? 0;
+              const ack = opened ? acknowledged / opened : 0;
+              const audienceMode =
+                l.audience && typeof l.audience === "object" && l.audience.mode ? l.audience.mode : "all";
+              const audienceKey = audienceMode === "vessels" ? "selected" : audienceMode;
               return (
                 <tr key={l.id} onClick={() => navigate({ to: "/learnings/$learningId", params: { learningId: l.id } })} className="h-12 cursor-pointer border-b last:border-0 hover:bg-primary-soft/60">
                   <td className="px-3 font-medium">{l.title}</td>
@@ -74,7 +79,7 @@ function LearningsPage() {
                       <span className="text-muted-foreground/50">—</span>
                     )}
                   </td>
-                  <td className="px-3 text-muted-foreground">{t(`learn.audience.${l.audience.mode}`)}</td>
+                  <td className="px-3 text-muted-foreground">{t(`learn.audience.${audienceKey}`, { defaultValue: audienceMode })}</td>
                   <td className="px-3">
                     {l.priority === "urgent" ? <Pill tone="high"><Siren className="size-3" aria-hidden />{t("learn.priority.urgent")}</Pill> : <Pill>{t("learn.priority.normal")}</Pill>}
                   </td>
@@ -82,7 +87,7 @@ function LearningsPage() {
                     <Pill tone={l.status === "published" ? "IN_REVIEW" : l.status === "draft" ? "NEW" : "CLOSED"}>{t(`learn.status.${l.status}`)}</Pill>
                   </td>
                   <td className="px-3 text-muted-foreground">{l.published_at ? shortDate(l.published_at) : "—"}</td>
-                  <td className="px-3 tabular-nums">{t("learn.deliveryOf", { a: l.stats.vessels_delivered, b: l.stats.vessels_total })}</td>
+                  <td className="px-3 tabular-nums">{t("learn.deliveryOf", { a: l.stats?.vessels_delivered ?? 0, b: l.stats?.vessels_total ?? 0 })}</td>
                   <td className="w-44 px-3">
                     <div className="flex items-center gap-2">
                       <Progress value={ack * 100} className="h-1.5" aria-label={t("learn.col.ack")} />

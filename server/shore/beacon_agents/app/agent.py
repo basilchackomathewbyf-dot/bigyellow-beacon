@@ -21,12 +21,14 @@ MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 _PRIVACY = (
     "Never ask for, repeat, or infer who reported a near-miss. "
     "You propose only. Say that a shore reviewer must confirm before anything "
-    "is accepted, rejected, saved, or published."
+    "is accepted, rejected, saved, or published. "
+    "If a tool says the report was withheld, do not describe it and do not "
+    "draft a decision or a lesson."
 )
 
 
 def _model() -> Gemini:
-    return Gemini(model=MODEL, retry_options=types.HttpRetryOptions(attempts=3))
+    return Gemini(model=MODEL, retry_options=types.HttpRetryOptions(attempts=5))
 
 
 async def persist_completed_turn(callback_context):

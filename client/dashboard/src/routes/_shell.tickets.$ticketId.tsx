@@ -8,6 +8,7 @@ import { AsReported } from "@/features/tickets/as-reported";
 import { Conversation } from "@/features/tickets/conversation";
 import { FlowTracker } from "@/features/tickets/flow-tracker";
 import { AnalysisPanel } from "@/features/analysis/analysis-panel";
+import { TicketAgent } from "@/features/tickets/ticket-agent";
 
 export const Route = createFileRoute("/_shell/tickets/$ticketId")({
   head: () => ({
@@ -38,6 +39,7 @@ function TicketDetailPage() {
       {ticket && (
         <>
           <TicketHeader ticket={ticket} />
+          <TicketAgent ticket={ticket} />
           <FlowTracker ticket={ticket} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <div className="space-y-5">

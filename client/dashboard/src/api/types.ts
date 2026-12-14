@@ -94,7 +94,9 @@ export interface TicketFilters {
 
 export interface Analysis {
   ticket_id: string;
-  model: string;
+  withheld?: boolean;
+  note?: string;
+  model: string | null;
   created_at: string;
   summary: string[];
   contributing_factors: string[];
@@ -295,6 +297,9 @@ export interface AgentSession {
   proposal_version: number | null;
   model: string | null;
   proposal: AgentProposal | null;
+  error?: string | null;
+  photos?: string[];
+  lesson_media?: MediaItem[];
   created_at: string | null;
   updated_at: string | null;
   messages?: AgentMessage[];

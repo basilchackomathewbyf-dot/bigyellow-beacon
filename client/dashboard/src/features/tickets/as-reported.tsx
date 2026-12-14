@@ -6,6 +6,7 @@ import { dateTime } from "@/lib/format";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { SectionTitle } from "@/components/beacon/chips";
+import { PhotoFrame } from "@/components/beacon/photo-frame";
 
 export function AsReported({ ticket }: { ticket: Ticket }) {
   const { t } = useTranslation();
@@ -41,7 +42,7 @@ export function AsReported({ ticket }: { ticket: Ticket }) {
           <div className="flex gap-3">
             {ticket.photos.map((p, i) => (
               <button key={p} onClick={() => setLightbox(p)} className="group overflow-hidden rounded-xl border" aria-label={`${t("detail.photos")} ${i + 1}`}>
-                <img src={p} alt="" loading="lazy" width={1024} height={768} className="h-28 w-40 object-cover transition group-hover:scale-105" />
+                <PhotoFrame src={p} className="h-28 w-40 object-cover transition group-hover:scale-105" />
               </button>
             ))}
           </div>
@@ -87,7 +88,7 @@ export function AsReported({ ticket }: { ticket: Ticket }) {
       <Dialog open={!!lightbox} onOpenChange={(o) => !o && setLightbox(null)}>
         <DialogContent className="max-w-4xl p-2">
           <DialogTitle className="sr-only">{t("detail.photos")}</DialogTitle>
-          {lightbox && <img src={lightbox} alt="" className="w-full rounded-lg" />}
+          {lightbox && <PhotoFrame src={lightbox} className="max-h-[70vh] w-full rounded-lg object-contain" />}
         </DialogContent>
       </Dialog>
     </section>

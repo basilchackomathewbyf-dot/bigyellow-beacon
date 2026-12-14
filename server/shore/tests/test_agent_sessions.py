@@ -36,6 +36,12 @@ from services import agent_service
 
 client = TestClient(app)
 
+
+@pytest.fixture(autouse=True)
+def _keep_tests_off_teams(monkeypatch):
+    monkeypatch.setattr("services.notify.teams.send_teams_text", lambda text: None)
+    monkeypatch.setattr("services.notify.teams.send_teams_proposal", lambda session: None)
+
 VESSEL_ID = "MV-PACIFIC-STAR"
 API_KEY = "vessel-api-key-mv-pacific-star"
 
@@ -149,6 +155,7 @@ def session_for_ticket(ticket_id: str):
 
 def test_agent_off_no_session_and_routes_disabled(monkeypatch):
     monkeypatch.setattr(app_config, "SHORE_AGENT_ENABLED", False)
+    monkeypatch.setattr("services.runtime_settings.agent_enabled", lambda: False)
     tid = f"TCK-OFF-{int(time.time() * 1000)}"
     push_new_ticket(tid)
     assert session_for_ticket(tid) is None
@@ -281,3 +288,77 @@ def test_agent_unreachable_marks_session_failed(monkeypatch):
     with SessionLocal() as db:
         ticket = db.query(TicketModel).filter(TicketModel.id == tid).first()
         assert ticket.shore_status == "NEW"  # ticket stays in the queue
+
+
+def _sample_proposal() -> dict:
+    return {
+        "withhold": False,
+        "decision": "accept",
+        "decision_reason": "Fleet relevant.",
+        "reject_reason_code": None,
+        "severity_suggestion": {"suggested": "4", "reason": "Matches the report."},
+        "ism_suggestion": {"suggested": "unsafe_condition", "reason": "Matches the report."},
+        "reply": "Thank you for the report.",
+        "audience_mode": "none",
+        "audience_vessel_ids": [],
+        "audience_reason": "Ship specific.",
+        "rank_filter": "all",
+        "lesson": {
+            "title": "Snap-back zones",
+            "context": "A mooring line parted.",
+            "situation": "The snap-back zone was not marked.",
+            "do_points": ["Mark the zone", "Clear the deck", "Stop the operation"],
+            "dont_points": ["Stand in the zone", "Keep tension", "Ignore the line"],
+            "check_question": "Where do you stand?",
+            "check_options": ["Outside the zone", "On the line", "Under the drum"],
+            "check_answer_index": 0,
+            "priority": "urgent",
+        },
+    }
+
+
+def test_proposal_retries_until_the_model_answers(monkeypatch):
+    calls = {"n": 0}
+
+    def fake(prompt, schema, temperature=0.3):
+        calls["n"] += 1
+        from services import shore_ai_service
+
+        if calls["n"] < 3:
+            shore_ai_service._LAST_CLOUD_ERROR = "503 UNAVAILABLE. high demand"
+            return None
+        shore_ai_service._LAST_CLOUD_ERROR = None
+        return json.dumps(_sample_proposal())
+
+    monkeypatch.setattr(agent_service, "_gemini_generate_json", fake)
+    monkeypatch.setattr(agent_service, "_retry_sleep", lambda _seconds: None)
+    monkeypatch.setattr(agent_service, "_cloud_configured", lambda: True)
+
+    payload, label = agent_service._generate_proposal("prompt")
+    assert calls["n"] == 3
+    assert payload["decision"] == "accept"
+    assert label.endswith(app_config.GEMINI_MODEL)
+
+
+def test_proposal_stops_after_five_tries(monkeypatch):
+    calls = {"n": 0}
+
+    def fake(prompt, schema, temperature=0.3):
+        calls["n"] += 1
+        from services import shore_ai_service
+
+        shore_ai_service._LAST_CLOUD_ERROR = (
+            "503 UNAVAILABLE. This model is currently experiencing high demand."
+        )
+        return None
+
+    monkeypatch.setattr(agent_service, "_gemini_generate_json", fake)
+    monkeypatch.setattr(agent_service, "_retry_sleep", lambda _seconds: None)
+    monkeypatch.setattr(agent_service, "_cloud_configured", lambda: True)
+
+    payload, _label = agent_service._generate_proposal("prompt")
+    assert payload is None
+    assert calls["n"] == 5
+    message = agent_service._unreachable_message()
+    assert "5 tries" in message
+    assert "high demand" in message

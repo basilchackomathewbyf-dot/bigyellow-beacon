@@ -9,7 +9,6 @@ photo, never reporter_ref, never a crew name.
 
 from typing import Any, Dict
 
-import config as app_config
 from logging_config import logger
 
 
@@ -44,14 +43,16 @@ def proposal_text(session: Dict[str, Any]) -> str:
 
 def notify_proposal(session: Dict[str, Any]) -> None:
     """Best-effort fan-out to every enabled channel."""
-    if app_config.TEAMS_BOT_ENABLED:
+    from services.runtime_settings import teams_enabled, whatsapp_enabled
+
+    if teams_enabled():
         try:
             from services.notify.teams import send_teams_proposal
 
             send_teams_proposal(session)
         except Exception as e:
             logger.warning("Teams notify failed for session %s: %s", session.get("id"), e)
-    if app_config.WHATSAPP_BOT_ENABLED:
+    if whatsapp_enabled():
         try:
             from services.notify.whatsapp import send_whatsapp_proposal
 

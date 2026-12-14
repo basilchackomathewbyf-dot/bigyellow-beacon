@@ -9,35 +9,39 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from config import (
-    GEMINI_API_KEY,
-    GEMINI_IMAGE_LOCATION,
-    GEMINI_IMAGE_MODEL,
-    GOOGLE_CLOUD_PROJECT,
-)
+from config import GEMINI_IMAGE_LOCATION, GEMINI_IMAGE_MODEL
 from services.learning_image_prompt import build_learning_image_prompt, finalize_gemini_image_prompt
 from services.learning_media_storage import save_hero_images
 
 logger = logging.getLogger("shore.gemini_image")
 
-_IMAGE_CLIENT = None
+_LAST_IMAGE_ERROR: Optional[str] = None
+
+
+def image_failure_message() -> str:
+    """Short reason for the dashboard. Never includes the raw API error."""
+    text = (_LAST_IMAGE_ERROR or "").lower()
+    if "free_tier" in text or "quota" in text or "429" in text:
+        return (
+            "Gemini image quota is used up. Check the quota for this project, "
+            "or save a Gemini API key in Settings, then try Regenerate."
+        )
+    return "Nano Banana could not generate images. Try Regenerate."
 
 
 def gemini_image_configured() -> bool:
-    return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
+    from services.gemini_client_factory import gemini_configured
+
+    return gemini_configured()
 
 
 def _image_client():
-    global _IMAGE_CLIENT
-    if _IMAGE_CLIENT is not None:
-        return _IMAGE_CLIENT
     from services.gemini_client_factory import create_genai_client
 
-    _IMAGE_CLIENT = create_genai_client(
+    return create_genai_client(
         vertex_location=GEMINI_IMAGE_LOCATION,
         timeout_ms=120_000,
     )
-    return _IMAGE_CLIENT
 
 
 def _ext_for_mime(mime: Optional[str]) -> str:
@@ -67,10 +71,12 @@ def _extract_image_bytes(response) -> List[tuple[bytes, Optional[str]]]:
 def _image_config():
     from google.genai import types
 
-    # output_mime_type is Enterprise/Vertex-only; AI Studio rejects it on the Developer API.
-    if GEMINI_API_KEY:
-        return types.ImageConfig(aspect_ratio="16:9")
-    return types.ImageConfig(aspect_ratio="16:9", output_mime_type="image/png")
+    from services.gemini_client_factory import using_vertex
+
+    # output_mime_type is Enterprise/Vertex-only; the Developer API rejects it.
+    if using_vertex():
+        return types.ImageConfig(aspect_ratio="16:9", output_mime_type="image/png")
+    return types.ImageConfig(aspect_ratio="16:9")
 
 
 def _generate_one_png(prompt: str) -> Optional[bytes]:
@@ -102,6 +108,7 @@ def _generate_one_png(prompt: str) -> Optional[bytes]:
 
 
 def generate_png_bytes_batch(prompt: str, count: int) -> List[bytes]:
+    global _LAST_IMAGE_ERROR
     n = max(1, min(count, 3))
     out: List[bytes] = []
     for i in range(n):
@@ -110,7 +117,10 @@ def generate_png_bytes_batch(prompt: str, count: int) -> List[bytes]:
             if blob:
                 out.append(blob)
         except Exception as ex:
+            _LAST_IMAGE_ERROR = str(ex)
             logger.warning("Gemini image %s failed: %s: %s", i, type(ex).__name__, ex)
+    if out:
+        _LAST_IMAGE_ERROR = None
     return out
 
 

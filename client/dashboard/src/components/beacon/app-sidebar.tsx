@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { BookOpenCheck, Bot, Inbox, LayoutDashboard, Ship } from "lucide-react";
+import { BookOpenCheck, Bot, Inbox, LayoutDashboard, Lock, Settings, Ship } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { useTranslation } from "react-i18next";
 import { useAgentSessions, useAgentStatus } from "@/hooks/use-agent";
@@ -16,6 +16,7 @@ export function AppSidebar() {
   const { user } = useAuth();
   const { data: newTickets } = useTickets({ status: "NEW" });
   const { data: agentStatus } = useAgentStatus();
+  const agentOff = agentStatus?.agent === "off";
   const agentOn = agentStatus?.agent === "on";
   const { data: agentSessions } = useAgentSessions(agentOn);
   const waiting = agentSessions?.filter((s) => s.status === "WAITING").length ?? 0;
@@ -49,7 +50,17 @@ export function AppSidebar() {
           <BookOpenCheck className="size-4 shrink-0" aria-hidden />
           <span className="max-lg:hidden">{t("nav.learnings")}</span>
         </Link>
-        {agentOn && (
+        {agentOff ? (
+          <span
+            className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/45"
+            aria-disabled="true"
+            title={t("agents.navLocked")}
+          >
+            <Bot className="size-4 shrink-0" aria-hidden />
+            <span className="flex-1 max-lg:hidden">{t("nav.agents")}</span>
+            <Lock className="size-3.5 shrink-0 max-lg:hidden" aria-hidden />
+          </span>
+        ) : (
           <Link to="/agents" className={linkCls} activeProps={{ className: activeCls }}>
             <Bot className="size-4 shrink-0" aria-hidden />
             <span className="flex-1 max-lg:hidden">{t("nav.agents")}</span>
@@ -61,16 +72,15 @@ export function AppSidebar() {
           </Link>
         )}
         {user?.role === "admin" && (
-          <>
-            <div className="mt-6 mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/60 max-lg:hidden">
-              {t("nav.settings")}
-            </div>
-            <Link to="/settings/vessels" className={linkCls} activeProps={{ className: activeCls }}>
-              <Ship className="size-4 shrink-0" aria-hidden />
-              <span className="max-lg:hidden">{t("nav.vessels")}</span>
-            </Link>
-          </>
+          <Link to="/settings/vessels" className={linkCls} activeProps={{ className: activeCls }}>
+            <Ship className="size-4 shrink-0" aria-hidden />
+            <span className="max-lg:hidden">{t("nav.vessels")}</span>
+          </Link>
         )}
+        <Link to="/settings/channels" className={`${linkCls} mt-auto`} activeProps={{ className: activeCls }}>
+          <Settings className="size-4 shrink-0" aria-hidden />
+          <span className="max-lg:hidden">{t("nav.settings")}</span>
+        </Link>
       </nav>
     </aside>
   );

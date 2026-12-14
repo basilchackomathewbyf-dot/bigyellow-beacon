@@ -15,7 +15,9 @@ class GeminiLearningImageGenerator:
     @property
     def model_label(self) -> str:
         from config import GEMINI_IMAGE_MODEL
-        return f"gemini/{GEMINI_IMAGE_MODEL}"
+        from services.gemini_client_factory import model_prefix
+
+        return f"{model_prefix()}{GEMINI_IMAGE_MODEL}"
 
     def generate_png_bytes(self, prompt: str, *, image_samples: int = 1) -> List[bytes]:
         return gemini_image_service.generate_png_bytes_batch(prompt, count=image_samples)

@@ -257,10 +257,31 @@ def serialize_shore_learning(learning: LearningModel) -> Dict[str, Any]:
         else check_questions[0]
     )
     content_relevance = extra.get("content_relevance")
-    audience = extra.get("audience") or {
-        "mode": "all" if not vessel_ids else "vessels",
-        "vessel_ids": vessel_ids
-    }
+    raw_audience = extra.get("audience")
+    if isinstance(raw_audience, str):
+        mode = "all" if raw_audience in ("all", "") else "selected"
+        audience = {"mode": mode, "vessel_ids": vessel_ids}
+    elif isinstance(raw_audience, dict):
+        mode = str(raw_audience.get("mode") or "all")
+        if mode == "vessels":
+            mode = "selected"
+        audience = {
+            "mode": mode,
+            "vessel_ids": raw_audience.get("vessel_ids") or vessel_ids,
+        }
+    else:
+        audience = {
+            "mode": "selected" if vessel_ids else "all",
+            "vessel_ids": vessel_ids,
+        }
+    if not isinstance(context, str):
+        context = "\n".join(str(part) for part in context) if isinstance(context, list) else str(context or "")
+    if not isinstance(situation, str):
+        situation = "\n".join(str(part) for part in situation) if isinstance(situation, list) else str(situation or "")
+    if not isinstance(do_points, list):
+        do_points = [str(do_points)] if do_points else []
+    if not isinstance(dont_points, list):
+        dont_points = [str(dont_points)] if dont_points else []
     priority = extra.get("priority") or ("urgent" if "urgent" in (title + summary).lower() else "normal")
     raw_tags = extra.get("tags")
     if isinstance(raw_tags, dict):
@@ -552,6 +573,8 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             limit=2,
         )
 
+    from services.content_screen import BLOCKED_NOTE, ContentBlocked, record_content_block
+
     try:
         draft = generate_learning_draft(
             topic=topic,
@@ -559,6 +582,14 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
             key_safety_action=key_safety_action,
             industry_news=industry_news or None,
         )
+    except ContentBlocked as ex:
+        if ticket is not None:
+            record_content_block(db, ticket, ex.category, "lesson")
+            db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": BLOCKED_NOTE, "code": "content_blocked", "category": ex.category},
+        ) from ex
     except LearningDraftUnavailableError as ex:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -670,12 +701,16 @@ def draft_learning_with_ai(req: LearningDraftRequest, db: Session = Depends(get_
 
 
 @router.post("/learnings/media/generate")
-def generate_learning_media_suggestions(req: LearningMediaGenerateRequest):
+def generate_learning_media_suggestions(req: LearningMediaGenerateRequest, db: Session = Depends(get_db)):
     """
-    Generate up to three hero images (Stability.ai; Gemini only when LEARNING_IMAGE_GEMINI_ENABLED=true).
+    Generate up to three hero images with the provider saved in Settings.
+    Nano Banana (Gemini) does not fall through to Stability.
     """
     from services.image_generators.stability_ai_generator import StabilityImageError
     from services.learning_image_service import generate_learning_images, media_generate_metadata
+    from services.runtime_settings import stored_image_provider
+
+    from services.content_screen import BLOCKED_NOTE, ContentBlocked, record_media_block
 
     try:
         items, model_label = generate_learning_images(
@@ -686,12 +721,29 @@ def generate_learning_media_suggestions(req: LearningMediaGenerateRequest):
             count=req.count,
             stability_options=req.stability_options,
         )
+    except ContentBlocked as ex:
+        record_media_block(db, ex.category, "image")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": BLOCKED_NOTE, "code": "content_blocked", "category": ex.category},
+        ) from ex
     except StabilityImageError as ex:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={"error": str(ex), "code": "image_generation_failed"},
         ) from ex
     meta = media_generate_metadata()
+    chosen = stored_image_provider()
+    if not items and chosen == "gemini":
+        from services.gemini_image_service import image_failure_message
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": image_failure_message(),
+                "code": "image_generation_unavailable",
+            },
+        )
     if not items and not meta.get("available"):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -709,6 +761,49 @@ def generate_learning_media_suggestions(req: LearningMediaGenerateRequest):
     if meta.get("available") and not items:
         body["warning"] = "image_generation_failed"
     return body
+
+
+class LearningVideoRequest(BaseModel):
+    title: Optional[str] = None
+    context: Optional[str] = None
+    situation: Optional[str] = None
+
+
+@router.post("/learnings/media/generate-video")
+def generate_learning_video_clip(req: LearningVideoRequest, db: Session = Depends(get_db)):
+    """One 6 second Gemini Veo clip. Still images stay on Nano Banana or Stability."""
+    from services.learning_video_service import LearningVideoError, generate_learning_video
+
+    from services.content_screen import BLOCKED_NOTE, ContentBlocked, record_media_block
+
+    try:
+        item = generate_learning_video(
+            title=req.title or "",
+            context=req.context or "",
+            situation=req.situation or "",
+        )
+    except ContentBlocked as ex:
+        record_media_block(db, ex.category, "video")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": BLOCKED_NOTE, "code": "content_blocked", "category": ex.category},
+        ) from ex
+    except LearningVideoError as ex:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"error": str(ex), "code": "video_generation_failed"},
+        ) from ex
+    except Exception as ex:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": str(ex), "code": "video_generation_unavailable"},
+        ) from ex
+    return {
+        "item": item,
+        "model": item.get("model"),
+        "ai_generated": True,
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
 
 
 def _media_extension(kind: str, content_type: str, filename: Optional[str]) -> str:

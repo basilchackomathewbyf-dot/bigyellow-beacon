@@ -55,6 +55,12 @@ WHATSAPP_BOT_ENABLED = _env_bool("WHATSAPP_BOT_ENABLED")
 
 # Teams: incoming webhook URL for proposal cards (outbound notifications)
 TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
+# Azure Bot used by the Beacon Agent Demo chat. Leave empty until the bot is registered.
+# The password stays in this env file, never in source control.
+TEAMS_BOT_APP_ID = os.getenv("TEAMS_BOT_APP_ID", "")
+TEAMS_BOT_APP_PASSWORD = os.getenv("TEAMS_BOT_APP_PASSWORD", "")
+# Public https origin Teams uses to fetch proposal images. Empty keeps images in the dashboard only.
+SHORE_PUBLIC_URL = os.getenv("SHORE_PUBLIC_URL", "")
 # WhatsApp Cloud API (outbound notifications)
 WHATSAPP_API_URL = os.getenv("WHATSAPP_API_URL", "https://graph.facebook.com/v21.0")
 WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
@@ -81,6 +87,8 @@ STABILITY_AI_WIDTH = int(os.getenv("STABILITY_AI_WIDTH", "1024"))
 STABILITY_AI_HEIGHT = int(os.getenv("STABILITY_AI_HEIGHT", "1024"))
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-3")
 GEMINI_IMAGE_LOCATION = os.getenv("GEMINI_IMAGE_LOCATION", "global")
+# Veo clip for a microlearning. Still images stay on Nano Banana / Stability.
+GEMINI_VIDEO_MODEL = os.getenv("GEMINI_VIDEO_MODEL", "veo-3.1-lite-generate-001")
 
 # Memory Bank lives on the deployed reasoning engine. Leave the engine id
 # empty to keep chat memory in process. GOOGLE_CLOUD_AGENT_ENGINE_PROJECT

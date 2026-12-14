@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { AgentMessage, AgentProposal, AgentSession } from "@/api/types";
+import { PhotoFrame } from "@/components/beacon/photo-frame";
 import {
   useAgentAgree,
   useAgentAsk,
@@ -25,7 +26,8 @@ import {
   useAgentSession,
   useAgentSuggest,
 } from "@/hooks/use-agent";
-import { relTime } from "@/lib/format";
+import { mediaUrl } from "@/api/config";
+import { dateTime, relTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -188,6 +190,13 @@ function ProposalCard({ session, proposal }: { session: AgentSession; proposal: 
   );
 }
 
+function messageSource(message: AgentMessage): string {
+  const payload = message.payload;
+  if (!payload || typeof payload !== "object" || !("source" in payload)) return "";
+  const source = payload.source;
+  return typeof source === "string" ? source : "";
+}
+
 function Thread({ messages }: { messages: AgentMessage[] }) {
   const { t } = useTranslation();
   const who = (m: AgentMessage) =>
@@ -215,6 +224,10 @@ function Thread({ messages }: { messages: AgentMessage[] }) {
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-semibold text-foreground">{who(m)}</span>
                 {m.kind === "proposal" && <span>{t("agents.proposal", { n: m.version })}</span>}
+                {m.role === "reviewer" && (
+                  <span>{messageSource(m) === "teams" ? t("agents.viaTeams") : t("agents.viaDashboard")}</span>
+                )}
+                <span title={relTime(m.created_at)}>{dateTime(m.created_at)}</span>
                 <span>{relTime(m.created_at)}</span>
               </div>
               <p className="leading-relaxed">{m.body}</p>
@@ -222,6 +235,42 @@ function Thread({ messages }: { messages: AgentMessage[] }) {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+function SessionMedia({ session }: { session: AgentSession }) {
+  const { t } = useTranslation();
+  const photos = session.photos ?? [];
+  const lesson = (session.lesson_media ?? []).filter((item) => item.url);
+  if (photos.length === 0 && lesson.length === 0) {
+    return (
+      <div className="surface-card p-4 text-sm text-muted-foreground">
+        {t("agents.noMedia")}
+      </div>
+    );
+  }
+  return (
+    <div className="surface-card space-y-3 p-4">
+      <h2 className="text-sm font-semibold">{t("agents.media")}</h2>
+      {photos.length > 0 && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {photos.map((url) => (
+            <PhotoFrame key={url} src={mediaUrl(url) ?? url} className="aspect-video w-full rounded-lg object-cover" />
+          ))}
+        </div>
+      )}
+      {lesson.length > 0 && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {lesson.map((item) =>
+            item.kind === "video" ? (
+              <video key={item.id} src={mediaUrl(item.url) ?? item.url} className="aspect-video w-full rounded-lg object-cover" controls muted />
+            ) : (
+              <img key={item.id} src={mediaUrl(item.url) ?? item.url} alt="" className="aspect-video w-full rounded-lg object-cover" />
+            ),
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -299,10 +348,20 @@ function AgentSessionPage() {
       </div>
 
       {s.status === "FAILED" && (
-        <div className="surface-card p-6 text-sm text-muted-foreground" role="alert">
-          {t("agents.failed")}
+        <div className="surface-card space-y-3 p-6 text-sm" role="alert">
+          <p className="text-muted-foreground">{s.error || t("agents.failed")}</p>
+          <Button
+            variant="outline"
+            disabled={regenerate.isPending}
+            onClick={() => regenerate.mutate({ id: s.id })}
+          >
+            {regenerate.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}{" "}
+            {t("agents.regenerate")}
+          </Button>
         </div>
       )}
+
+      <SessionMedia session={s} />
 
       {s.proposal && <ProposalCard session={s} proposal={s.proposal} />}
 

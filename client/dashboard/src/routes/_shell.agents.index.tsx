@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Bot } from "lucide-react";
 import { useAgentSessions, useAgentStatus } from "@/hooks/use-agent";
-import { relTime } from "@/lib/format";
+import { dateTime, relTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader, Pill } from "@/components/beacon/chips";
@@ -115,7 +115,14 @@ function AgentsPage() {
                   {s.proposal_version ? t("agents.proposal", { n: s.proposal_version }) : "—"}
                 </td>
                 <td className="px-3 text-muted-foreground">
-                  {s.updated_at ? relTime(s.updated_at) : "—"}
+                  {s.updated_at ? (
+                    <span title={relTime(s.updated_at)}>
+                      {dateTime(s.updated_at)}
+                      <span className="ml-1 text-xs">({relTime(s.updated_at)})</span>
+                    </span>
+                  ) : (
+                    "—"
+                  )}
                 </td>
               </tr>
             ))}

@@ -8,12 +8,13 @@ publish. The agent has no tool that writes.
 Privacy: the prompt never receives reporter_ref, crew names, or vessel
 identity beyond what the reviewer already sees on the ticket.
 
-No deterministic fallback here: if Gemini/Vertex is unreachable the session is
-stored as FAILED and the reviewer is told. A canned "accept and publish" is
-worse than no proposal.
+No deterministic fallback here: if Gemini/Vertex is unreachable after five
+tries the session is stored as FAILED and the reviewer is told. A canned
+"accept and publish" is worse than no proposal.
 """
 
 import json
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field, ValidationError
@@ -31,7 +32,7 @@ from db_models import (
 from logging_config import logger
 from services.audit_service import log_shore_action
 from services.shore_ai_service import _cloud_configured, _gemini_generate_json
-from config import GEMINI_MODEL, GOOGLE_CLOUD_PROJECT
+from config import GEMINI_MODEL
 
 
 class AgentUnavailableError(RuntimeError):
@@ -60,6 +61,7 @@ class LessonDraft(BaseModel):
 
 
 class AgentProposalSchema(BaseModel):
+    withhold: bool = Field(False, description="True when the report must not be answered")
     decision: str = Field(..., description="accept or reject")
     decision_reason: str = Field(..., description="Why, in plain language")
     reject_reason_code: Optional[str] = Field(
@@ -139,6 +141,9 @@ def _build_prompt(
     parts = [
         "You are the BigYellow Beacon shore decision agent. You PROPOSE; a human",
         "shore reviewer decides. Never claim an action was taken.",
+        "If the report is abusive, harassing, sexual, pornographic, or not a safety",
+        "report, set withhold to true and leave every other field empty. Do not",
+        "describe that text. A real near-miss about an injury stays allowed.",
         "",
         f"Near-miss report (anonymized): {json.dumps(ticket_dict)}",
         f"Similar fleet tickets: {json.dumps(similar)}",
@@ -179,20 +184,90 @@ def _build_prompt(
 # Generation (cloud only; no canned fallback for decisions)
 # ---------------------------------------------------------------------------
 
+PROPOSAL_ATTEMPTS = 5
+_RETRY_DELAYS = (1, 2, 4, 8)
+_last_attempt_count = 0
+
+
+def _retry_sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _model_error() -> Optional[str]:
+    from services import shore_ai_service
+
+    return shore_ai_service._LAST_CLOUD_ERROR
+
+
+def _permanent_model_error(error: Optional[str]) -> bool:
+    """Auth and bad-request failures will not clear on a retry."""
+    if not error:
+        return False
+    text = error.lower()
+    return any(
+        token in text
+        for token in ("401", "403", "api key", "permission_denied", "invalid_argument")
+    )
+
+
+def _busy_reason(error: Optional[str]) -> str:
+    if not error:
+        return "The model did not answer."
+    text = error.lower()
+    if "503" in text or "unavailable" in text or "high demand" in text:
+        return "Gemini is busy (high demand)."
+    if "429" in text or "resource_exhausted" in text:
+        return "Gemini rate limit."
+    if "no text" in text:
+        return "Gemini returned an empty answer."
+    return "The model did not answer."
+
+
+def _unreachable_message() -> str:
+    if _last_attempt_count <= 0:
+        return "The agent model is unreachable. No proposal was made."
+    noun = "try" if _last_attempt_count == 1 else "tries"
+    return (
+        f"The agent model is unreachable after {_last_attempt_count} {noun}. "
+        f"{_busy_reason(_model_error())} No proposal was made."
+    )
+
+
 def _generate_proposal(prompt: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Returns (payload, model_label) or (None, None). Tests monkeypatch this."""
+    global _last_attempt_count
     if not _cloud_configured():
+        _last_attempt_count = 0
         return None, None
-    raw = _gemini_generate_json(prompt, AgentProposalSchema, temperature=0.3)
-    if not raw:
-        return None, None
-    try:
-        parsed = AgentProposalSchema.model_validate(json.loads(raw))
-    except (json.JSONDecodeError, ValidationError) as e:
-        logger.warning("Agent proposal failed validation: %s", e)
-        return None, None
-    model_label = ("vertex/" if GOOGLE_CLOUD_PROJECT else "gemini/") + GEMINI_MODEL
-    return parsed.model_dump(), model_label
+    last_error: Optional[str] = None
+    for attempt in range(1, PROPOSAL_ATTEMPTS + 1):
+        _last_attempt_count = attempt
+        raw = _gemini_generate_json(prompt, AgentProposalSchema, temperature=0.3)
+        last_error = _model_error()
+        if raw:
+            try:
+                parsed = AgentProposalSchema.model_validate(json.loads(raw))
+            except (json.JSONDecodeError, ValidationError) as e:
+                logger.warning("Agent proposal failed validation: %s", e)
+                last_error = str(e)
+            else:
+                from services.gemini_client_factory import model_prefix
+
+                model_label = model_prefix() + GEMINI_MODEL
+                return parsed.model_dump(), model_label
+        if attempt >= PROPOSAL_ATTEMPTS or _permanent_model_error(last_error):
+            break
+        delay = _RETRY_DELAYS[min(attempt - 1, len(_RETRY_DELAYS) - 1)]
+        logger.warning(
+            "Agent model unavailable (attempt %s/%s). Retrying in %ss. %s",
+            attempt,
+            PROPOSAL_ATTEMPTS,
+            delay,
+            last_error,
+        )
+        _retry_sleep(delay)
+    logger.warning("Agent model still unavailable after %s tries: %s", _last_attempt_count, last_error)
+    return None, None
 
 
 def _next_version(db: Session, session_id: str) -> int:
@@ -233,6 +308,16 @@ def run_proposal(
             f"Stopping after {MAX_PROPOSAL_VERSIONS} versions. Decide this one in the studio."
         )
 
+    from services.content_screen import ContentBlocked, record_content_block, screen_report
+
+    screened = screen_report("\n".join(
+        str(getattr(ticket, key) or "")
+        for key in ("title", "description", "immediate_action", "hazard_type", "location_on_board")
+    ))
+    if screened.blocked:
+        record_content_block(db, ticket, screened.category, "agent")
+        raise ContentBlocked(screened.category)
+
     previous = latest_proposal(db, session.id)
     prompt = _build_prompt(
         _sanitized_ticket(ticket),
@@ -243,7 +328,10 @@ def run_proposal(
     )
     payload, model_label = _generate_proposal(prompt)
     if payload is None:
-        raise AgentUnavailableError("The agent model is unreachable. No proposal was made.")
+        raise AgentUnavailableError(_unreachable_message())
+    if payload.get("withhold"):
+        record_content_block(db, ticket, "not_safety", "agent")
+        raise ContentBlocked("not_safety")
 
     msg = AgentMessageModel(
         id=uuid7_str(),
@@ -266,7 +354,9 @@ def start_session_for_ticket(db: Session, ticket_id: str) -> Optional[AgentSessi
     Opens the session for a newly synced ticket and drafts the first proposal.
     A failed draft leaves the ticket in the queue and the session as FAILED.
     """
-    if not app_config.SHORE_AGENT_ENABLED:
+    from services.runtime_settings import agent_enabled
+
+    if not agent_enabled():
         return None
 
     ticket = db.query(TicketModel).filter(TicketModel.id == ticket_id).first()
@@ -281,6 +371,8 @@ def start_session_for_ticket(db: Session, ticket_id: str) -> Optional[AgentSessi
     db.add(session)
     db.flush()
 
+    from services.content_screen import BLOCKED_NOTE, ContentBlocked
+
     try:
         msg = run_proposal(db, session, ticket)
         log_shore_action(
@@ -290,6 +382,17 @@ def start_session_for_ticket(db: Session, ticket_id: str) -> Optional[AgentSessi
             target_id=ticket_id,
             details={"session_id": session.id, "version": msg.version, "model": msg.model},
         )
+    except ContentBlocked:
+        session.status = "FAILED"
+        db.add(AgentMessageModel(
+            id=uuid7_str(),
+            session_id=session.id,
+            role="system",
+            kind="status",
+            body=BLOCKED_NOTE,
+        ))
+        db.commit()
+        return session
     except AgentUnavailableError as e:
         session.status = "FAILED"
         db.add(AgentMessageModel(
@@ -310,7 +413,9 @@ def start_session_for_ticket(db: Session, ticket_id: str) -> Optional[AgentSessi
 
 def start_sessions_for_tickets(ticket_ids: List[str]) -> None:
     """Background entry point after /sync/push commits. Owns its DB session."""
-    if not app_config.SHORE_AGENT_ENABLED or not ticket_ids:
+    from services.runtime_settings import agent_enabled
+
+    if not agent_enabled() or not ticket_ids:
         return
     from db import SessionLocal
 
@@ -336,13 +441,64 @@ def _get_session(db: Session, session_id: str) -> AgentSessionModel:
     return session
 
 
-def _reviewer_msg(db: Session, session_id: str, kind: str, body: str = "") -> None:
+def _reviewer_msg(
+    db: Session,
+    session_id: str,
+    kind: str,
+    body: str = "",
+    source: str = "dashboard",
+    activity_id: Optional[str] = None,
+) -> None:
+    payload: Dict[str, Any] = {"source": source}
+    if activity_id:
+        payload["teams_activity_id"] = activity_id
     db.add(AgentMessageModel(
-        id=uuid7_str(), session_id=session_id, role="reviewer", kind=kind, body=body,
+        id=uuid7_str(),
+        session_id=session_id,
+        role="reviewer",
+        kind=kind,
+        body=body,
+        payload=payload,
     ))
 
 
-def agree_session(db: Session, session_id: str, user: Any, keep_lesson: bool = True) -> AgentSessionModel:
+def _ticket_label(db: Session, session: AgentSessionModel) -> str:
+    from services.ticket_numbers import ticket_no_for
+
+    ticket = db.query(TicketModel).filter(TicketModel.id == session.ticket_id).first()
+    if not ticket:
+        return session.ticket_id
+    return ticket_no_for(ticket)
+
+
+def _from_where(source: str) -> str:
+    return "Teams" if source == "teams" else "Beacon Dashboard"
+
+
+def _mirror_teams(db: Session, session: AgentSessionModel, text: str, *, proposal: bool = False) -> None:
+    """Post a short update into Teams. A new draft also posts the proposal card."""
+    from services.runtime_settings import teams_enabled
+
+    if not teams_enabled():
+        return
+    try:
+        from services.notify.teams import send_teams_proposal, send_teams_text
+
+        send_teams_text(text)
+        if proposal:
+            send_teams_proposal(serialize_session(db, session, with_messages=False))
+    except Exception:
+        logger.warning("Teams update failed for session %s", session.id)
+
+
+def agree_session(
+    db: Session,
+    session_id: str,
+    user: Any,
+    keep_lesson: bool = True,
+    source: str = "dashboard",
+    activity_id: Optional[str] = None,
+) -> AgentSessionModel:
     """
     Applies the proposed decision through the existing accept/reject routes and,
     if kept, saves the lesson as DRAFT. Does NOT publish.
@@ -405,7 +561,10 @@ def agree_session(db: Session, session_id: str, user: Any, keep_lesson: bool = T
         session.learning_id = learning["id"]
 
     session.status = "AGREED"
-    _reviewer_msg(db, session_id, "agree", f"Agreed with proposal v{proposal.version}")
+    _reviewer_msg(
+        db, session_id, "agree", f"Agreed with proposal v{proposal.version}",
+        source=source, activity_id=activity_id,
+    )
     log_shore_action(
         db,
         action="agent_agreed",
@@ -415,14 +574,31 @@ def agree_session(db: Session, session_id: str, user: Any, keep_lesson: bool = T
     )
     db.commit()
     db.refresh(session)
+    lesson = " The lesson is saved as a draft and is not published." if session.learning_id else ""
+    _mirror_teams(
+        db,
+        session,
+        f"Closed {_ticket_label(db, session)} from {_from_where(source)}. "
+        f"Agreed with the proposal. The decision is applied.{lesson}",
+    )
     return session
 
 
-def disagree_session(db: Session, session_id: str, user: Any, note: str = "") -> AgentSessionModel:
+def disagree_session(
+    db: Session,
+    session_id: str,
+    user: Any,
+    note: str = "",
+    source: str = "dashboard",
+    activity_id: Optional[str] = None,
+) -> AgentSessionModel:
     """Drops the proposal. The ticket is untouched and stays where it was."""
     session = _get_session(db, session_id)
     session.status = "DISMISSED"
-    _reviewer_msg(db, session_id, "disagree", note or "Reviewer will decide without the agent.")
+    _reviewer_msg(
+        db, session_id, "disagree", note or "Reviewer will decide without the agent.",
+        source=source, activity_id=activity_id,
+    )
     log_shore_action(
         db,
         action="agent_disagreed",
@@ -432,11 +608,23 @@ def disagree_session(db: Session, session_id: str, user: Any, note: str = "") ->
     )
     db.commit()
     db.refresh(session)
+    note_bit = f" Note: {note}." if note else ""
+    _mirror_teams(
+        db,
+        session,
+        f"Closed {_ticket_label(db, session)} from {_from_where(source)}. "
+        f"Disagreed with the proposal. The ticket is unchanged.{note_bit}",
+    )
     return session
 
 
 def redo_session(
-    db: Session, session_id: str, user: Any, note: Optional[str]
+    db: Session,
+    session_id: str,
+    user: Any,
+    note: Optional[str],
+    source: str = "dashboard",
+    activity_id: Optional[str] = None,
 ) -> AgentSessionModel:
     """Suggest (with note) or regenerate (without). Appends a new proposal version."""
     from fastapi import HTTPException
@@ -449,17 +637,39 @@ def redo_session(
         raise HTTPException(status_code=404, detail={"error": "Ticket not found"})
 
     kind = "suggest" if note else "regenerate"
-    _reviewer_msg(db, session_id, kind, note or "Generate a fresh draft.")
+    prior_status = session.status
+    _reviewer_msg(
+        db, session_id, kind, note or "Generate a fresh draft.",
+        source=source, activity_id=activity_id,
+    )
     session.status = "CHANGES_REQUESTED"
     db.flush()
 
+    from services.content_screen import BLOCKED_NOTE, ContentBlocked
+
     try:
         msg = run_proposal(db, session, ticket, reviewer_note=note)
+    except ContentBlocked:
+        session.status = "FAILED"
+        db.add(AgentMessageModel(
+            id=uuid7_str(), session_id=session_id, role="system", kind="status", body=BLOCKED_NOTE,
+        ))
+        db.commit()
+        _mirror_teams(
+            db, session,
+            f"Could not continue {_ticket_label(db, session)} from {_from_where(source)}. {BLOCKED_NOTE}",
+        )
+        raise HTTPException(status_code=422, detail={"error": BLOCKED_NOTE, "code": "content_blocked"})
     except AgentUnavailableError as e:
+        session.status = prior_status
         db.add(AgentMessageModel(
             id=uuid7_str(), session_id=session_id, role="system", kind="status", body=str(e),
         ))
         db.commit()
+        _mirror_teams(
+            db, session,
+            f"Could not continue {_ticket_label(db, session)} from {_from_where(source)}. {e}",
+        )
         raise HTTPException(status_code=503, detail={"error": str(e), "code": "agent_unavailable"})
 
     log_shore_action(
@@ -471,6 +681,14 @@ def redo_session(
     )
     db.commit()
     db.refresh(session)
+    change = f" Asked for this change: {note}." if note else ""
+    _mirror_teams(
+        db,
+        session,
+        f"Continuing {_ticket_label(db, session)} from {_from_where(source)}.{change} "
+        "The revised proposal is below.",
+        proposal=True,
+    )
     return session
 
 
@@ -494,10 +712,22 @@ def publish_session_learning(db: Session, session_id: str, user: Any) -> Dict[st
         details={"session_id": session_id, "ticket_id": session.ticket_id},
     )
     db.commit()
+    _mirror_teams(
+        db,
+        session,
+        f"{_ticket_label(db, session)} from Beacon Dashboard. The lesson was published.",
+    )
     return result
 
 
-def ask_session(db: Session, session_id: str, user: Any, text: str) -> AgentMessageModel:
+def ask_session(
+    db: Session,
+    session_id: str,
+    user: Any,
+    text: str,
+    source: str = "dashboard",
+    activity_id: Optional[str] = None,
+) -> AgentMessageModel:
     """
     Free-text request inside a session.
     Status questions answer immediately; assessment and new-lesson requests do
@@ -510,36 +740,70 @@ def ask_session(db: Session, session_id: str, user: Any, text: str) -> AgentMess
     if not ticket:
         raise HTTPException(status_code=404, detail={"error": "Ticket not found"})
 
-    _reviewer_msg(db, session_id, "status", text)
+    _reviewer_msg(db, session_id, "status", text, source=source, activity_id=activity_id)
     lowered = text.lower()
 
     if any(k in lowered for k in ("lesson", "learning", "content", "draft")):
         session.status = "CHANGES_REQUESTED"
         db.flush()
+        from services.content_screen import BLOCKED_NOTE, ContentBlocked
+
         try:
             msg = run_proposal(db, session, ticket, reviewer_note=text)
+        except ContentBlocked:
+            session.status = "FAILED"
+            db.add(AgentMessageModel(
+                id=uuid7_str(), session_id=session_id, role="system", kind="status", body=BLOCKED_NOTE,
+            ))
+            db.commit()
+            _mirror_teams(
+                db, session,
+                f"Could not continue {_ticket_label(db, session)} from {_from_where(source)}. {BLOCKED_NOTE}",
+            )
+            raise HTTPException(status_code=422, detail={"error": BLOCKED_NOTE, "code": "content_blocked"})
         except AgentUnavailableError as e:
             db.commit()
+            _mirror_teams(
+                db, session,
+                f"Could not continue {_ticket_label(db, session)} from {_from_where(source)}. {e}",
+            )
             raise HTTPException(status_code=503, detail={"error": str(e), "code": "agent_unavailable"})
         db.commit()
+        db.refresh(session)
+        _mirror_teams(
+            db,
+            session,
+            f"Continuing {_ticket_label(db, session)} from {_from_where(source)}. "
+            "The revised proposal is below.",
+            proposal=True,
+        )
         return msg
 
     if any(k in lowered for k in ("assess", "analysis", "analyse", "analyze")):
         from services.shore_ai_service import generate_ticket_analysis
 
+        from services.content_screen import BLOCKED_NOTE, record_content_block
+
         result = generate_ticket_analysis(_sanitized_ticket(ticket))
-        analysis = result.get("analysis", {})
+        if result.get("withheld"):
+            record_content_block(db, ticket, result.get("category") or "not_safety", "analysis")
+            body = BLOCKED_NOTE
+            analysis = {}
+        else:
+            analysis = result.get("analysis", {})
+            body = str(analysis.get("summary", ""))
         msg = AgentMessageModel(
             id=uuid7_str(),
             session_id=session_id,
             role="agent",
             kind="assessment",
-            body=str(analysis.get("summary", "")),
+            body=body,
             payload=analysis,
             model=result.get("model"),
         )
         db.add(msg)
         db.commit()
+        _mirror_teams(db, session, f"{_ticket_label(db, session)} from {_from_where(source)}. {body}")
         return msg
 
     # Read-only status answer, computed from the database.
@@ -562,6 +826,7 @@ def ask_session(db: Session, session_id: str, user: Any, text: str) -> AgentMess
     )
     db.add(msg)
     db.commit()
+    _mirror_teams(db, session, f"{_ticket_label(db, session)} from {_from_where(source)}. {body}")
     return msg
 
 
@@ -578,19 +843,51 @@ def _user_id(user: Any) -> str:
 # ---------------------------------------------------------------------------
 
 def serialize_session(db: Session, session: AgentSessionModel, with_messages: bool = True) -> Dict[str, Any]:
+    from contract.models import to_utc_iso
+    from db_models import LearningModel
+    from services.ticket_numbers import ensure_ticket_numbers, ticket_no_for
+
+    ensure_ticket_numbers(db)
     ticket = db.query(TicketModel).filter(TicketModel.id == session.ticket_id).first()
     ticket_no = None
     vessel_name = None
     ticket_title = None
+    photos: list[str] = []
     if ticket:
-        num_part = "".join(filter(str.isdigit, ticket.id))[:4] or "0042"
-        v_prefix = (ticket.vessel_id.replace("v-", "").replace("MV-", "").replace("-", "")[:4]).upper() or "CORA"
-        ticket_no = f"BCN-{v_prefix}-{num_part.zfill(4)}"
+        ticket_no = ticket_no_for(ticket)
         vessel = db.query(VesselModel).filter(VesselModel.id == ticket.vessel_id).first()
         vessel_name = vessel.name if vessel else ticket.vessel_id
         ticket_title = ticket.title
+        refs = ticket.media_refs if isinstance(ticket.media_refs, list) else []
+        photos = []
+        for ref in refs:
+            url = ref.get("url") if isinstance(ref, dict) else ref if isinstance(ref, str) else ""
+            if not url:
+                continue
+            lower = str(url).lower()
+            if lower.endswith((".mp3", ".wav", ".m4a", ".aac")) or "_audio" in lower:
+                continue
+            photos.append(str(url))
+
+    lesson_media: list = []
+    if session.learning_id:
+        learning = db.query(LearningModel).filter(LearningModel.id == session.learning_id).first()
+        if learning and isinstance(learning.media, list):
+            lesson_media = learning.media
 
     proposal = latest_proposal(db, session.id)
+    error = None
+    if session.status == "FAILED":
+        failed = (
+            db.query(AgentMessageModel)
+            .filter(
+                AgentMessageModel.session_id == session.id,
+                AgentMessageModel.role == "system",
+            )
+            .order_by(AgentMessageModel.created_at.desc())
+            .first()
+        )
+        error = failed.body if failed and failed.body else None
     result: Dict[str, Any] = {
         "id": session.id,
         "ticket_id": session.ticket_id,
@@ -602,14 +899,17 @@ def serialize_session(db: Session, session: AgentSessionModel, with_messages: bo
         "proposal_version": proposal.version if proposal else None,
         "model": proposal.model if proposal else None,
         "proposal": proposal.payload if proposal else None,
-        "created_at": session.created_at.isoformat() if session.created_at else None,
-        "updated_at": session.updated_at.isoformat() if session.updated_at else None,
+        "error": error,
+        "photos": photos,
+        "lesson_media": lesson_media,
+        "created_at": to_utc_iso(session.created_at),
+        "updated_at": to_utc_iso(session.updated_at),
     }
     if with_messages:
         messages = (
             db.query(AgentMessageModel)
             .filter(AgentMessageModel.session_id == session.id)
-            .order_by(AgentMessageModel.created_at.asc())
+            .order_by(AgentMessageModel.created_at.asc(), AgentMessageModel.id.asc())
             .all()
         )
         result["messages"] = [
@@ -621,7 +921,7 @@ def serialize_session(db: Session, session: AgentSessionModel, with_messages: bo
                 "payload": m.payload,
                 "version": m.version,
                 "model": m.model,
-                "created_at": m.created_at.isoformat() if m.created_at else None,
+                "created_at": to_utc_iso(m.created_at),
             }
             for m in messages
         ]

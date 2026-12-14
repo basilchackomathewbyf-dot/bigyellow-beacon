@@ -108,6 +108,7 @@ def ensure_default_crew_roster(db: Session):
                 created_at=get_utc_now(),
                 created_by="SYSTEM",
             )
+            db.add(new_acc)
         elif uid in ("u-master", "u-crew", "crew", "01a14acb-e04c-79f8-aa4e-0395dcf068d0") and acc.name != info["name"]:
             acc.name = info["name"]
             db.add(acc)

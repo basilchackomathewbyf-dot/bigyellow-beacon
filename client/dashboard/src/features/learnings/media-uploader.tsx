@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Loader2, RefreshCw, Trash2, UploadCloud } from "lucide-react";
+import { Check, Clapperboard, Loader2, RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import { mediaUrl } from "@/api/config";
 import * as learnApi from "@/api/endpoints/learnings";
 import type { LearningInput, MediaItem } from "@/api/types";
@@ -103,6 +103,7 @@ export function MediaUploader({
   const [loadingSuggest, setLoadingSuggest] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [regenCount, setRegenCount] = useState(regenCountToday);
+  const [loadingVideo, setLoadingVideo] = useState(false);
   const reportSeeded = useRef(false);
   const didInitialSuggest = useRef(false);
   const measuredBytes = useRef<Record<string, number>>({});
@@ -292,7 +293,37 @@ export function MediaUploader({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-8 rounded-full px-2.5 text-xs"
+          disabled={loadingVideo || loadingSuggest}
+          onClick={async () => {
+            setLoadingVideo(true);
+            setSuggestError(null);
+            try {
+              const res = await learnApi.generateLearningVideo({
+                title: suggestContext?.title,
+                context: suggestContext?.context,
+                situation: suggestContext?.situation,
+              });
+              const item = res.item;
+              onChange([{ ...item, primary: true }]);
+              toast.message(t("learn.videoReady", { model: res.model ?? "Gemini" }));
+            } catch (err) {
+              const message = err instanceof Error ? err.message : t("common.error");
+              setSuggestError(message);
+              toast.error(message);
+            } finally {
+              setLoadingVideo(false);
+            }
+          }}
+        >
+          {loadingVideo ? <Loader2 className="size-3.5 animate-spin" /> : <Clapperboard className="size-3.5" />}
+          {t("learn.generateVideo")}
+        </Button>
         <Button
           type="button"
           size="sm"

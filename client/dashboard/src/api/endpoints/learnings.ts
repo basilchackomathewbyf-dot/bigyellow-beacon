@@ -90,6 +90,14 @@ export async function generateLearningMedia(input: {
   return request("POST", "/learnings/media/generate", { body: input });
 }
 
+export async function generateLearningVideo(input: {
+  title?: string;
+  context?: string;
+  situation?: string;
+}): Promise<{ item: MediaItem; model?: string; ai_generated: boolean }> {
+  return request("POST", "/learnings/media/generate-video", { body: input });
+}
+
 // POST /learnings/{id}/media (multipart)
 export async function uploadLearningMedia(id: string, file: File, meta: Omit<MediaItem, "id" | "url">): Promise<MediaItem> {
   if (USE_MOCK) {

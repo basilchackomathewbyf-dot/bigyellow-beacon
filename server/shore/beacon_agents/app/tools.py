@@ -51,17 +51,20 @@ def _remote_get(path: str, params: Optional[dict] = None) -> dict:
 
 
 def _ticket_no(ticket, vessel_id: str) -> str:
-    action = ticket.assigned_action if isinstance(ticket.assigned_action, dict) else {}
-    if action.get("ticket_no"):
-        return str(action["ticket_no"])
-    digits = "".join(ch for ch in (ticket.id or "") if ch.isdigit())[:4] or "0042"
-    prefix = (
-        vessel_id.replace("v-", "").replace("MV-", "").replace("-", "")[:4] or "CORA"
-    ).upper()
-    return f"BCN-{prefix}-{digits.zfill(4)}"
+    _ = vessel_id
+    from services.ticket_numbers import ticket_no_for
+
+    return ticket_no_for(ticket)
 
 
 def _public_ticket(ticket) -> dict:
+    action = ticket.assigned_action if isinstance(ticket.assigned_action, dict) else {}
+    if action.get("content_blocks"):
+        return {
+            "ticket_no": _ticket_no(ticket, ticket.vessel_id),
+            "status": "withheld",
+            "message": "This report was recorded. No analysis, reply, lesson, or image was generated.",
+        }
     return {
         "ticket_no": _ticket_no(ticket, ticket.vessel_id),
         "title": ticket.title,

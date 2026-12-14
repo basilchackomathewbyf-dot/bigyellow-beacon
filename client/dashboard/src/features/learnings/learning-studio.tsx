@@ -51,9 +51,37 @@ const empty = (ticketId?: string, vesselId?: string): LearningInput => ({
   industry_news: [],
 });
 
+function asText(value: unknown): string {
+  if (Array.isArray(value)) return value.map((item) => String(item ?? "")).join("\n");
+  return typeof value === "string" ? value : "";
+}
+
+function asPointList(value: unknown): string[] {
+  const list = Array.isArray(value)
+    ? value.map((item) => String(item ?? ""))
+    : typeof value === "string"
+      ? value.split("\n")
+      : [];
+  while (list.length < 3) list.push("");
+  return list.slice(0, 3);
+}
+
 function toInput(l: Learning): LearningInput {
   const { id: _id, status: _s, stats: _st, published_at: _p, updated_at: _u, ...rest } = l;
-  return rest;
+  const audience =
+    rest.audience && typeof rest.audience === "object" && rest.audience.mode
+      ? rest.audience
+      : { mode: "all" as const, vessel_ids: [] as string[] };
+  return {
+    ...rest,
+    context: asText(rest.context),
+    situation: asText(rest.situation),
+    do_points: asPointList(rest.do_points),
+    dont_points: asPointList(rest.dont_points),
+    audience,
+    media: Array.isArray(rest.media) ? rest.media : [],
+    tags: rest.tags && typeof rest.tags === "object" ? rest.tags : {},
+  };
 }
 
 function Card({ n, title, children, action }: { n: number; title: string; children: React.ReactNode; action?: React.ReactNode }) {

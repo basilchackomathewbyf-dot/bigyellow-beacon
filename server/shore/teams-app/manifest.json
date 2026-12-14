@@ -1,0 +1,50 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.17",
+  "version": "1.0.0",
+  "id": "BOT_APP_ID",
+  "developer": {
+    "name": "BigYellow Beacon",
+    "websiteUrl": "https://example.com",
+    "privacyUrl": "https://example.com/privacy",
+    "termsOfUseUrl": "https://example.com/terms"
+  },
+  "name": {
+    "short": "Beacon",
+    "full": "Beacon Agent"
+  },
+  "description": {
+    "short": "Review near-miss proposals in Beacon Agent Demo.",
+    "full": "Posts near-miss proposals into the Beacon Agent Demo chat. Reviewers agree, disagree, or ask for another draft. Nothing is published until a person confirms."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#0B1F33",
+  "bots": [
+    {
+      "botId": "BOT_APP_ID",
+      "scopes": ["personal", "team", "groupChat"],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["groupChat", "team"],
+          "commands": [
+            {
+              "title": "agree",
+              "description": "Agree with the open proposal. Example: agree BCN-PACI-0035"
+            },
+            {
+              "title": "regenerate",
+              "description": "Draft again. Example: regenerate BCN-PACI-0035 with a shorter lesson"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": []
+}

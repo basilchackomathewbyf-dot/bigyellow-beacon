@@ -21,6 +21,7 @@ from routes.fleet_routes import router as fleet_router
 from routes.sync_routes import router as sync_router
 from routes.agent_routes import router as agent_router
 from routes.channel_routes import router as channel_router
+from routes.settings_routes import router as settings_router
 
 
 @asynccontextmanager
@@ -76,7 +77,7 @@ app.add_middleware(
 )
 
 # Mount routers both at root and with /api/v1 prefix for direct Lovable SDK compatibility
-for r in (auth_router, tickets_router, learnings_router, fleet_router, sync_router, agent_router, channel_router):
+for r in (auth_router, tickets_router, learnings_router, fleet_router, sync_router, agent_router, channel_router, settings_router):
     app.include_router(r)
     app.include_router(r, prefix="/api/v1")
 
@@ -101,15 +102,15 @@ def _ai_status():
 @app.get("/healthz", tags=["System"])
 def shore_healthz():
     """Health check endpoint probed by edge sync worker and load balancers."""
-    import config as app_config
+    from services.runtime_settings import agent_enabled, teams_enabled, whatsapp_enabled
 
     return {
         "status": "ok",
         "plane": "shore",
         "ai": _ai_status(),
-        "agent": "on" if app_config.SHORE_AGENT_ENABLED else "off",
-        "teams": "on" if app_config.TEAMS_BOT_ENABLED else "off",
-        "whatsapp": "on" if app_config.WHATSAPP_BOT_ENABLED else "off",
+        "agent": "on" if agent_enabled() else "off",
+        "teams": "on" if teams_enabled() else "off",
+        "whatsapp": "on" if whatsapp_enabled() else "off",
     }
 
 

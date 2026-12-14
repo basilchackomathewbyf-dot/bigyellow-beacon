@@ -150,10 +150,9 @@ def serialize_shore_ticket(t: TicketModel, db: Session) -> Dict[str, Any]:
         action_dict = {}
         actions_list = []
 
-    # Format ticket_no
-    num_part = "".join(filter(str.isdigit, t.id))[:4] or "0042"
-    vessel_prefix = (t.vessel_id.replace("v-", "").replace("MV-", "").replace("-", "")[:4]).upper() or "CORA"
-    ticket_no = action_dict.get("ticket_no") or f"BCN-{vessel_prefix}-{num_part.zfill(4)}"
+    from services.ticket_numbers import ticket_no_for
+
+    ticket_no = ticket_no_for(t)
 
     stored_audio = action_dict.get("audio_url") if isinstance(action_dict, dict) else None
     photos, audio_url = _split_ticket_media_refs(t.media_refs, stored_audio_url=stored_audio)
@@ -235,6 +234,9 @@ def list_shore_tickets(
     List near-miss tickets across fleet with multi-criteria filters, search,
     and 10-second updated_since delta polling.
     """
+    from services.ticket_numbers import ensure_ticket_numbers
+
+    ensure_ticket_numbers(db)
     query = db.query(TicketModel)
 
     eff_status = status or shore_status
@@ -288,6 +290,9 @@ def get_shore_ticket_detail(
     """
     Get full ticket detail including onboard actions, media, and anonymous messages thread.
     """
+    from services.ticket_numbers import ensure_ticket_numbers
+
+    ensure_ticket_numbers(db)
     ticket = db.query(TicketModel).filter(TicketModel.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail={"error": "Ticket not found"})
@@ -657,9 +662,9 @@ def analyze_ticket_copilot(
     for i, t in enumerate(db_similar):
         vessel = db.query(VesselModel).filter(VesselModel.id == t.vessel_id).first()
         v_name = vessel.name if vessel else (t.vessel_id or "Fleet Vessel")
-        num_part = "".join(filter(str.isdigit, t.id))[:4] or "0042"
-        v_prefix = (t.vessel_id.replace("v-", "").replace("MV-", "").replace("-", "")[:4]).upper() or "CORA"
-        t_no = f"BCN-{v_prefix}-{num_part.zfill(4)}"
+        from services.ticket_numbers import ticket_no_for
+
+        t_no = ticket_no_for(t)
         similar_list.append({
             "ticket_id": t.id,
             "ticket_no": t_no,
@@ -669,6 +674,35 @@ def analyze_ticket_copilot(
         })
 
     ai_raw = generate_ticket_analysis(ticket_dict)
+    if ai_raw.get("withheld"):
+        from services.content_screen import BLOCKED_NOTE, record_content_block
+
+        record_content_block(db, ticket, ai_raw.get("category") or "not_safety", "analysis")
+        db.commit()
+        return {
+            "ticket_id": ticket.id,
+            "withheld": True,
+            "note": BLOCKED_NOTE,
+            "model": ai_raw.get("model"),
+            "created_at": to_utc_iso(datetime.now(timezone.utc)),
+            "summary": [],
+            "contributing_factors": [],
+            "ism_check": {
+                "current": ticket.ism_category,
+                "suggested": ticket.ism_category,
+                "reason": "",
+            },
+            "severity_check": {
+                "current": ticket.severity,
+                "suggested": ticket.severity,
+                "reason": "",
+            },
+            "similar_tickets": [],
+            "corpus_matches": [],
+            "recommendations": [],
+            "suggest_learning": False,
+            "analysis": {},
+        }
     ai_analysis = ai_raw.get("analysis", {})
     summary_val = ai_analysis.get("summary", f"Near-miss incident involving {ticket.hazard_type}")
     summary_list = [summary_val] if isinstance(summary_val, str) else list(summary_val)

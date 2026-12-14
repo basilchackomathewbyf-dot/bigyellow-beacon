@@ -241,7 +241,12 @@ def fetch_headlines(force_refresh: bool = False) -> List[Dict[str, Any]]:
     ):
         return list(_CACHE_ITEMS)
 
-    if not MARITIME_NEWS_ENABLED:
+    from services.runtime_settings import stored_maritime_news
+
+    news_on = stored_maritime_news()
+    if news_on is None:
+        news_on = MARITIME_NEWS_ENABLED
+    if not news_on:
         return [dict(x) for x in _CURATED_FALLBACK]
 
     collected: List[Dict[str, Any]] = []

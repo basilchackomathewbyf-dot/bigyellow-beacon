@@ -145,6 +145,9 @@ async def push_sync_delta(
                     )
                     db.add(ticket)
                     db.flush()
+                    from services.ticket_numbers import ensure_ticket_numbers
+
+                    ensure_ticket_numbers(db, commit=False)
                     created_ticket_ids.append(ticket.id)
                 else:
                     if "onboard_status" in payload and payload["onboard_status"]:
@@ -205,9 +208,9 @@ async def push_sync_delta(
 
     # Agent sessions: draft a proposal for each new ticket after the ship ack
     # is sent, so a slow Gemini call never blocks the satellite window.
-    import config as app_config
+    from services.runtime_settings import agent_enabled
 
-    if app_config.SHORE_AGENT_ENABLED and created_ticket_ids:
+    if agent_enabled() and created_ticket_ids:
         from services.agent_service import start_sessions_for_tickets
 
         background_tasks.add_task(start_sessions_for_tickets, created_ticket_ids)

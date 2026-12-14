@@ -18,6 +18,7 @@ import { Route as ShellAgentsSessionIdRouteImport } from './routes/_shell.agents
 import { Route as ShellLearningsIndexRouteImport } from './routes/_shell.learnings.index'
 import { Route as ShellLearningsLearningIdRouteImport } from './routes/_shell.learnings.$learningId'
 import { Route as ShellLearningsNewRouteImport } from './routes/_shell.learnings.new'
+import { Route as ShellSettingsChannelsRouteImport } from './routes/_shell.settings.channels'
 import { Route as ShellSettingsVesselsRouteImport } from './routes/_shell.settings.vessels'
 import { Route as ShellTicketsIndexRouteImport } from './routes/_shell.tickets.index'
 import { Route as ShellTicketsTicketIdRouteImport } from './routes/_shell.tickets.$ticketId'
@@ -67,6 +68,11 @@ const ShellLearningsNewRoute = ShellLearningsNewRouteImport.update({
   path: '/learnings/new',
   getParentRoute: () => ShellRoute,
 } as any)
+const ShellSettingsChannelsRoute = ShellSettingsChannelsRouteImport.update({
+  id: '/settings/channels',
+  path: '/settings/channels',
+  getParentRoute: () => ShellRoute,
+} as any)
 const ShellSettingsVesselsRoute = ShellSettingsVesselsRouteImport.update({
   id: '/settings/vessels',
   path: '/settings/vessels',
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/learnings/new': typeof ShellLearningsNewRoute
+  '/settings/channels': typeof ShellSettingsChannelsRoute
   '/settings/vessels': typeof ShellSettingsVesselsRoute
   '/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
   '/agents/': typeof ShellAgentsIndexRoute
@@ -103,6 +110,7 @@ export interface FileRoutesByTo {
   '/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/learnings/new': typeof ShellLearningsNewRoute
+  '/settings/channels': typeof ShellSettingsChannelsRoute
   '/settings/vessels': typeof ShellSettingsVesselsRoute
   '/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
   '/agents': typeof ShellAgentsIndexRoute
@@ -118,6 +126,7 @@ export interface FileRoutesById {
   '/_shell/agents/$sessionId': typeof ShellAgentsSessionIdRoute
   '/_shell/learnings/$learningId': typeof ShellLearningsLearningIdRoute
   '/_shell/learnings/new': typeof ShellLearningsNewRoute
+  '/_shell/settings/channels': typeof ShellSettingsChannelsRoute
   '/_shell/settings/vessels': typeof ShellSettingsVesselsRoute
   '/_shell/tickets/$ticketId': typeof ShellTicketsTicketIdRoute
   '/_shell/agents/': typeof ShellAgentsIndexRoute
@@ -133,6 +142,7 @@ export interface FileRouteTypes {
     | '/agents/$sessionId'
     | '/learnings/$learningId'
     | '/learnings/new'
+    | '/settings/channels'
     | '/settings/vessels'
     | '/tickets/$ticketId'
     | '/agents/'
@@ -146,6 +156,7 @@ export interface FileRouteTypes {
     | '/agents/$sessionId'
     | '/learnings/$learningId'
     | '/learnings/new'
+    | '/settings/channels'
     | '/settings/vessels'
     | '/tickets/$ticketId'
     | '/agents'
@@ -160,6 +171,7 @@ export interface FileRouteTypes {
     | '/_shell/agents/$sessionId'
     | '/_shell/learnings/$learningId'
     | '/_shell/learnings/new'
+    | '/_shell/settings/channels'
     | '/_shell/settings/vessels'
     | '/_shell/tickets/$ticketId'
     | '/_shell/agents/'
@@ -238,6 +250,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellLearningsNewRouteImport
       parentRoute: typeof ShellRoute
     }
+    '/_shell/settings/channels': {
+      id: '/_shell/settings/channels'
+      path: '/settings/channels'
+      fullPath: '/settings/channels'
+      preLoaderRoute: typeof ShellSettingsChannelsRouteImport
+      parentRoute: typeof ShellRoute
+    }
     '/_shell/settings/vessels': {
       id: '/_shell/settings/vessels'
       path: '/settings/vessels'
@@ -267,6 +286,7 @@ interface ShellRouteChildren {
   ShellAgentsSessionIdRoute: typeof ShellAgentsSessionIdRoute
   ShellLearningsLearningIdRoute: typeof ShellLearningsLearningIdRoute
   ShellLearningsNewRoute: typeof ShellLearningsNewRoute
+  ShellSettingsChannelsRoute: typeof ShellSettingsChannelsRoute
   ShellSettingsVesselsRoute: typeof ShellSettingsVesselsRoute
   ShellTicketsTicketIdRoute: typeof ShellTicketsTicketIdRoute
   ShellAgentsIndexRoute: typeof ShellAgentsIndexRoute
@@ -279,6 +299,7 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellAgentsSessionIdRoute: ShellAgentsSessionIdRoute,
   ShellLearningsLearningIdRoute: ShellLearningsLearningIdRoute,
   ShellLearningsNewRoute: ShellLearningsNewRoute,
+  ShellSettingsChannelsRoute: ShellSettingsChannelsRoute,
   ShellSettingsVesselsRoute: ShellSettingsVesselsRoute,
   ShellTicketsTicketIdRoute: ShellTicketsTicketIdRoute,
   ShellAgentsIndexRoute: ShellAgentsIndexRoute,

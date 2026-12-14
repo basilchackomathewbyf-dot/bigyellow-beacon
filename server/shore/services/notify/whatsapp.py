@@ -7,18 +7,21 @@ from typing import Any, Dict, List
 
 import httpx
 
-import config as app_config
 from logging_config import logger
 from services.notify import proposal_text
 
 
 def _notify_numbers() -> List[str]:
-    return [n.strip() for n in app_config.WHATSAPP_NOTIFY_NUMBERS.split(",") if n.strip()]
+    from services.runtime_settings import whatsapp_notify_numbers
+
+    return [n.strip() for n in whatsapp_notify_numbers().split(",") if n.strip()]
 
 
 def reviewer_email_for_number(number: str) -> str:
     """Maps a WhatsApp sender to a shore reviewer email. Empty when unknown."""
-    for pair in app_config.WHATSAPP_REVIEWER_MAP.split(","):
+    from services.runtime_settings import whatsapp_reviewer_map
+
+    for pair in whatsapp_reviewer_map().split(","):
         if ":" not in pair:
             continue
         phone, email = pair.split(":", 1)
@@ -28,10 +31,18 @@ def reviewer_email_for_number(number: str) -> str:
 
 
 def send_whatsapp_text(to_number: str, text: str) -> None:
-    if not (app_config.WHATSAPP_PHONE_NUMBER_ID and app_config.WHATSAPP_ACCESS_TOKEN):
-        logger.info("WHATSAPP_BOT_ENABLED but Cloud API credentials are empty; skipping send")
+    from services.runtime_settings import (
+        whatsapp_access_token,
+        whatsapp_api_url,
+        whatsapp_phone_number_id,
+    )
+
+    phone_id = whatsapp_phone_number_id()
+    token = whatsapp_access_token()
+    if not (phone_id and token):
+        logger.info("WhatsApp is on but Cloud API credentials are empty; skipping send")
         return
-    url = f"{app_config.WHATSAPP_API_URL}/{app_config.WHATSAPP_PHONE_NUMBER_ID}/messages"
+    url = f"{whatsapp_api_url()}/{phone_id}/messages"
     payload = {
         "messaging_product": "whatsapp",
         "to": to_number,
@@ -42,7 +53,7 @@ def send_whatsapp_text(to_number: str, text: str) -> None:
         res = client.post(
             url,
             json=payload,
-            headers={"Authorization": f"Bearer {app_config.WHATSAPP_ACCESS_TOKEN}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         if res.status_code >= 300:
             logger.warning("WhatsApp send returned HTTP %s: %s", res.status_code, res.text[:200])

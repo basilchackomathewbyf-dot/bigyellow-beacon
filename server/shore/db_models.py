@@ -218,3 +218,13 @@ class ShoreAuditLogModel(Base):
     target_id = Column(String(64), nullable=False)
     details = Column(JSON, default=dict, nullable=False)
     timestamp = Column(DateTime(timezone=True), default=get_utc_now, nullable=False)
+
+
+class ShoreSettingModel(Base):
+    """Runtime overrides for the agent and notification channels. Env is the default."""
+
+    __tablename__ = "shore_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(JSON, default=dict, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=get_utc_now, onupdate=get_utc_now, nullable=False)

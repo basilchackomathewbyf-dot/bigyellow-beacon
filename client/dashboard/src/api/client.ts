@@ -39,7 +39,7 @@ function buildUrl(path: string, query?: Query) {
 }
 
 export async function request<T>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   opts: { body?: unknown; query?: Query; form?: FormData } = {},
 ): Promise<T> {

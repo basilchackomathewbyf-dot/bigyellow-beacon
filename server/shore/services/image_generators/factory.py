@@ -28,11 +28,15 @@ class ImageGeneratorFactory:
 
     @staticmethod
     def provider_order(primary: str | None = None) -> list[str]:
+        from services.runtime_settings import stored_image_provider
+
+        chosen = stored_image_provider()
+        # A saved Settings choice is the only provider. Do not wait on the other API.
+        if chosen in ("gemini", "stability"):
+            return [chosen]
         primary = (primary or DEFAULT_IMAGE_GENERATOR or "stability").lower()
-        if primary == "gemini":
-            order = ["gemini"] if LEARNING_IMAGE_GEMINI_ENABLED else []
-            order.append("stability")
-            return order
+        if primary == "gemini" and LEARNING_IMAGE_GEMINI_ENABLED:
+            return ["gemini", "stability"]
         order = ["stability"]
         if LEARNING_IMAGE_GEMINI_ENABLED:
             order.append("gemini")

@@ -32,7 +32,9 @@ _reviewer = require_shore_role(Role.SHORE_REVIEWER, Role.SHORE_ADMIN)
 
 
 def _require_enabled() -> None:
-    if not app_config.SHORE_AGENT_ENABLED:
+    from services.runtime_settings import agent_enabled
+
+    if not agent_enabled():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -72,10 +74,12 @@ def _require_tool_token(request: Request) -> None:
 @router.get("/status")
 def agent_status():
     """Lightweight flags for clients. No ticket data, no auth needed."""
+    from services.runtime_settings import agent_enabled, teams_enabled, whatsapp_enabled
+
     return {
-        "agent": "on" if app_config.SHORE_AGENT_ENABLED else "off",
-        "teams": "on" if app_config.TEAMS_BOT_ENABLED else "off",
-        "whatsapp": "on" if app_config.WHATSAPP_BOT_ENABLED else "off",
+        "agent": "on" if agent_enabled() else "off",
+        "teams": "on" if teams_enabled() else "off",
+        "whatsapp": "on" if whatsapp_enabled() else "off",
     }
 
 

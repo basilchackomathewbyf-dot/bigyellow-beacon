@@ -26,6 +26,7 @@ def build_learning_image_prompt(
     parts = [
         "Professional maritime safety training scene for ship crew.",
         "Merchant ship environment, clear lighting, no identifiable faces.",
+        "Do not depict sexual, pornographic, or abusive content.",
         title.strip()[:120],
         context.strip()[:200],
         situation.strip()[:280],

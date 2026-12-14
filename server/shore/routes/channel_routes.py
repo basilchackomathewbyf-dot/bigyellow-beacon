@@ -12,7 +12,8 @@ functions the dashboard uses; nothing here writes directly.
 
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session
 
 import config as app_config
@@ -32,7 +33,9 @@ def _require(flag: bool, name: str) -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": f"{name} channel is disabled", "code": "channel_disabled"},
         )
-    if not app_config.SHORE_AGENT_ENABLED:
+    from services.runtime_settings import agent_enabled
+
+    if not agent_enabled():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"error": "Agent sessions are disabled (SHORE_AGENT_ENABLED=false)", "code": "agent_disabled"},
@@ -103,39 +106,90 @@ def _run_action(
 # ─── TEAMS ───────────────────────────────────────────────────────────────────
 
 @router.post("/teams")
+@router.post("/teams/bot")
 async def teams_webhook(request: Request, db: Session = Depends(get_db)):
     """
-    Accepts an Adaptive Card submit ({"from": {"email": ...}, "value": {...}})
-    or a text activity ({"from": {"email": ...}, "text": "agree <id>"}).
+    Teams bot messaging endpoint and Adaptive Card submit.
+    Card clicks and typed replies use the same review actions as the dashboard.
     """
-    _require(app_config.TEAMS_BOT_ENABLED, "Teams")
+    from services.runtime_settings import teams_enabled
+    from services.notify.teams_review import handle_teams_activity
+
+    _require(teams_enabled(), "Teams")
     activity = await request.json()
+    if not isinstance(activity, dict):
+        raise HTTPException(status_code=422, detail={"error": "Teams activity must be an object"})
+    return handle_teams_activity(db, activity)
 
-    sender = (activity.get("from") or {}).get("email") or ""
-    if not sender:
-        raise HTTPException(status_code=403, detail={"error": "No sender email on the activity. No action taken."})
-    user = _reviewer_by_email(db, sender)
 
-    value = activity.get("value") or {}
-    if value.get("action"):
-        action = str(value["action"]).lower()
-        session_id = value.get("session_id")
-        note = value.get("note", "")
-    else:
-        action, session_id, note = _parse_text_command(activity.get("text") or "")
-        if not action:
-            # Plain text: treat as Suggest on the newest waiting session.
-            session = _latest_waiting_session(db)
-            if not session:
-                return {"result": "No agent session is waiting. Nothing to apply this to."}
-            action, session_id = "suggest", session.id
+@router.get("/teams/act", response_class=HTMLResponse)
+def teams_card_action(token: str = "", db: Session = Depends(get_db)):
+    """Open a signed button from a Workflow card and post the result back to Teams."""
+    from services.runtime_settings import teams_enabled
+    from services.notify.teams_links import read_action_token, result_page, suggest_page
+    from services.notify.teams_review import apply_signed_action
+    from services.ticket_numbers import ticket_no_for
 
-    if not session_id:
-        raise HTTPException(status_code=422, detail={"error": "session_id is required"})
+    _require(teams_enabled(), "Teams")
+    parsed = read_action_token(token)
+    if not parsed:
+        raise HTTPException(status_code=403, detail={"error": "This Teams link is not valid."})
+    if parsed["action"] == "suggest":
+        from db_models import TicketModel
 
-    result = _run_action(db, user, action, session_id, note)
-    logger.info("Teams action %s on session %s by %s", action, session_id, sender)
-    return result
+        label = parsed["session_id"]
+        session = db.query(AgentSessionModel).filter(AgentSessionModel.id == parsed["session_id"]).first()
+        if session:
+            row = db.query(TicketModel).filter(TicketModel.id == session.ticket_id).first()
+            if row:
+                label = ticket_no_for(row)
+        return HTMLResponse(suggest_page(token, label))
+    result = apply_signed_action(db, token, "")
+    if result is None:
+        raise HTTPException(status_code=403, detail={"error": "This Teams link is not valid."})
+    return HTMLResponse(result_page("Beacon", str(result.get("result") or "Done.")))
+
+
+@router.post("/teams/act", response_class=HTMLResponse)
+def teams_card_action_note(
+    token: str = Form(""),
+    note: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    from services.runtime_settings import teams_enabled
+    from services.notify.teams_links import result_page
+    from services.notify.teams_review import apply_signed_action
+
+    _require(teams_enabled(), "Teams")
+    if not note.strip():
+        return HTMLResponse(result_page("Beacon", "What should change? Go back and add a note."), status_code=422)
+    result = apply_signed_action(db, token, note)
+    if result is None:
+        raise HTTPException(status_code=403, detail={"error": "This Teams link is not valid."})
+    return HTMLResponse(result_page("Beacon", str(result.get("result") or "Done.")))
+
+
+@router.get("/teams/media/{token}")
+def teams_card_media(token: str):
+    """Serve a ship photo to Teams. The token only allows a local upload path."""
+    import httpx
+
+    from services.notify.teams_links import read_media_token
+
+    url = read_media_token(token)
+    if not url:
+        raise HTTPException(status_code=404, detail={"error": "Media link is not valid."})
+    try:
+        with httpx.Client(timeout=15, follow_redirects=False) as client:
+            res = client.get(url)
+    except Exception:
+        raise HTTPException(status_code=404, detail={"error": "Media is not available."})
+    if res.status_code != 200 or not res.content:
+        raise HTTPException(status_code=404, detail={"error": "Media is not available."})
+    media_type = res.headers.get("content-type", "application/octet-stream").split(";")[0]
+    if not media_type.startswith("image/") and not media_type.startswith("video/"):
+        raise HTTPException(status_code=404, detail={"error": "Media is not available."})
+    return Response(content=res.content, media_type=media_type)
 
 
 # ─── WHATSAPP ────────────────────────────────────────────────────────────────
@@ -147,8 +201,10 @@ def whatsapp_verify(
     hub_verify_token: str = Query("", alias="hub.verify_token"),
 ):
     """Meta webhook verification handshake."""
-    _require(app_config.WHATSAPP_BOT_ENABLED, "WhatsApp")
-    if hub_mode == "subscribe" and hub_verify_token == app_config.WHATSAPP_VERIFY_TOKEN:
+    from services.runtime_settings import whatsapp_enabled, whatsapp_verify_token
+
+    _require(whatsapp_enabled(), "WhatsApp")
+    if hub_mode == "subscribe" and hub_verify_token == whatsapp_verify_token():
         return int(hub_challenge) if hub_challenge.isdigit() else hub_challenge
     raise HTTPException(status_code=403, detail={"error": "Verification token mismatch"})
 
@@ -161,7 +217,9 @@ async def whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
       regenerate <session_id> | publish <session_id> | ask <session_id> <text>
     A plain text reply is treated as Suggest on the newest waiting session.
     """
-    _require(app_config.WHATSAPP_BOT_ENABLED, "WhatsApp")
+    from services.runtime_settings import whatsapp_enabled
+
+    _require(whatsapp_enabled(), "WhatsApp")
     payload = await request.json()
 
     # Standard Cloud API envelope

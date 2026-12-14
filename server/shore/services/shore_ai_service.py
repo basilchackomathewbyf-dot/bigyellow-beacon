@@ -27,16 +27,14 @@ from config import (
     OLLAMA_STRUCTURE_MODEL,
     OLLAMA_EMBED_MODEL,
     OLLAMA_TIMEOUT_SECONDS,
-    GEMINI_API_KEY,
     GEMINI_MODEL,
-    GOOGLE_CLOUD_PROJECT,
-    GOOGLE_CLOUD_LOCATION,
 )
 
 logger = logging.getLogger("shore.ai_service")
 
 
 class TicketAnalysisSchema(BaseModel):
+    withhold: bool = Field(False, description="True when the text must not be analysed")
     summary: str = Field(..., description="Executive summary of the near-miss incident")
     root_cause_analysis: str = Field(..., description="Likely organizational, environmental, or human factors")
     ism_mlc_relevance: str = Field(..., description="Relevant ISM Code or MLC 2006 compliance considerations")
@@ -156,18 +154,11 @@ def embed_text(text: str) -> Optional[List[float]]:
     return None
 
 
-_gemini_client_cached = None
-
-
 def _gemini_client():
-    """Builds a google-genai client for Vertex (project) or AI Studio (API key)."""
-    global _gemini_client_cached
-    if _gemini_client_cached is not None:
-        return _gemini_client_cached
+    """Vertex ADC, or a Settings API key when one is saved."""
     from services.gemini_client_factory import create_genai_client
 
-    _gemini_client_cached = create_genai_client(timeout_ms=90_000)
-    return _gemini_client_cached
+    return create_genai_client(timeout_ms=90_000)
 
 
 _LAST_CLOUD_ERROR: Optional[str] = None
@@ -189,8 +180,17 @@ def _gemini_generate_json(prompt: str, schema, temperature: float = 0.2) -> Opti
                 temperature=temperature,
             ),
         )
+        text = response.text
+        if not (text and str(text).strip()):
+            finish = None
+            candidates = getattr(response, "candidates", None) or []
+            if candidates:
+                finish = getattr(candidates[0], "finish_reason", None)
+            _LAST_CLOUD_ERROR = f"Gemini returned no text ({finish or 'empty'})"
+            logger.error("Gemini/Vertex call failed: %s", _LAST_CLOUD_ERROR)
+            return None
         _LAST_CLOUD_ERROR = None
-        return response.text
+        return text
     except Exception as e:
         _LAST_CLOUD_ERROR = str(e)
         logger.error("Gemini/Vertex call failed: %s", e)
@@ -198,7 +198,9 @@ def _gemini_generate_json(prompt: str, schema, temperature: float = 0.2) -> Opti
 
 
 def _cloud_configured() -> bool:
-    return bool(GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY)
+    from services.gemini_client_factory import gemini_configured
+
+    return gemini_configured()
 
 
 def _backend_chain() -> List[str]:
@@ -231,7 +233,9 @@ def _generate_structured(
                 last_error = last_error or "Gemini/Vertex not configured"
                 continue
             raw = _gemini_generate_json(prompt, schema, temperature=temperature)
-            model_label = ("gemini/" if GEMINI_API_KEY else "vertex/") + GEMINI_MODEL
+            from services.gemini_client_factory import model_prefix
+
+            model_label = model_prefix() + GEMINI_MODEL
             if not raw:
                 last_error = _LAST_CLOUD_ERROR or last_error or "Gemini/Vertex call failed"
         if not raw:
@@ -266,8 +270,26 @@ def generate_ticket_analysis(ticket_dict: Dict[str, Any]) -> Dict[str, Any]:
             "suggested_daily_anchor": "string",
         }
     )
+    from services.content_screen import PROMPT_RULE, screen_report
+
+    screened = screen_report("\n".join(
+        str(ticket_dict.get(key) or "")
+        for key in ("title", "description", "immediate_action", "hazard_type", "location_on_board")
+    ))
+    if screened.blocked:
+        return {
+            "withheld": True,
+            "category": screened.category,
+            "model": None,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "auto_applied": False,
+            "analysis": {},
+        }
+
     sanitized_prompt = f"""
 You are the BigYellow Beacon Shore Safety Copilot analyzing an incoming shipboard near-miss incident.
+{PROMPT_RULE}
+If you must withhold, set withhold to true and leave the other fields empty.
 
 Incident Title: {ticket_dict.get('title', 'N/A')}
 Hazard Type: {ticket_dict.get('hazard_type', 'N/A')}
@@ -285,6 +307,15 @@ Return ONLY valid JSON matching this schema exactly:
 
     now_iso = datetime.now(timezone.utc).isoformat()
     parsed, model_label, _err = _generate_structured(sanitized_prompt, TicketAnalysisSchema, temperature=0.2)
+    if parsed and parsed.withhold:
+        return {
+            "withheld": True,
+            "category": "not_safety",
+            "model": model_label,
+            "generated_at": now_iso,
+            "auto_applied": False,
+            "analysis": {},
+        }
     if parsed:
         return {
             "model": model_label,
@@ -373,9 +404,14 @@ Ship-relevant industry headlines (shown separately to crew — do not copy verba
 {chr(10).join(lines)}
 """
 
+    from services.content_screen import PROMPT_RULE, screen_or_raise
+
+    screen_or_raise("\n".join(part for part in (topic or "", incident_context, key_safety_action) if part))
+
     prompt = f"""
 You are the BigYellow Beacon fleet safety campaign writer. Create a brand-new microlearning
 lesson for merchant-ship crew from THIS near-miss only. Write every field from scratch.
+{PROMPT_RULE}
 
 NEAR-MISS FACTS (anonymized — use these; do not invent a different incident):
 {incident_context}

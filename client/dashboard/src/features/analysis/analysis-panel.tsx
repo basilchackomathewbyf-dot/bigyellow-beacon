@@ -85,6 +85,14 @@ function Body({ a, ticket }: { a: Analysis; ticket: Ticket }) {
     document.getElementById("reply")?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
+  if (a.withheld) {
+    return (
+      <div className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+        {a.note || t("analysis.withheld")}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <Step n={1} title={t("analysis.s1")}>
@@ -242,7 +250,7 @@ export function AnalysisPanel({ ticket }: { ticket: Ticket }) {
           </Button>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {data && !rerun.isPending && <AiBadge>{t("analysis.badge", { model: data.model, time: relTime(data.created_at) })}</AiBadge>}
+          {data && !data.withheld && !rerun.isPending && <AiBadge>{t("analysis.badge", { model: data.model, time: relTime(data.created_at) })}</AiBadge>}
           <span>{t("analysis.review")}</span>
         </div>
       </div>

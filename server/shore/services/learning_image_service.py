@@ -1,5 +1,6 @@
 """
-Microlearning hero images: Stability.ai (primary); Gemini only if LEARNING_IMAGE_GEMINI_ENABLED.
+Microlearning hero images. Settings picks Nano Banana (Gemini) or Stability.
+When a choice is saved, only that provider runs.
 Generated PNGs are saved to MEDIA_DIR and exposed as /media/{id}.png URLs.
 """
 
@@ -23,10 +24,21 @@ from services.learning_media_storage import save_hero_images
 logger = logging.getLogger("shore.learning_image")
 
 
+def _gemini_images_enabled() -> bool:
+    from services.runtime_settings import stored_image_provider
+
+    chosen = stored_image_provider()
+    if chosen == "gemini":
+        return True
+    if chosen == "stability":
+        return False
+    return bool(LEARNING_IMAGE_GEMINI_ENABLED)
+
+
 def image_generation_available() -> bool:
     if stability_configured():
         return True
-    if LEARNING_IMAGE_GEMINI_ENABLED and GeminiLearningImageGenerator.is_configured():
+    if _gemini_images_enabled() and GeminiLearningImageGenerator.is_configured():
         return True
     return False
 
@@ -75,7 +87,7 @@ def _generate_with_provider(
             return [], "stability/failed"
 
     if provider == "gemini":
-        if not LEARNING_IMAGE_GEMINI_ENABLED:
+        if not _gemini_images_enabled():
             return [], "gemini/disabled"
         if not GeminiLearningImageGenerator.is_configured():
             return [], "gemini/unconfigured"
@@ -99,6 +111,10 @@ def generate_learning_images(
     count: int = 3,
     stability_options: Optional[Dict[str, Any]] = None,
 ) -> tuple[List[Dict[str, Any]], str]:
+    from services.content_screen import screen_or_raise
+
+    screen_or_raise("\n".join(part for part in (title, context, situation) if part))
+
     if not image_generation_available():
         return [], "learning-image/unconfigured"
 
@@ -134,7 +150,7 @@ def media_generate_metadata() -> Dict[str, Any]:
         "available": image_generation_available(),
         "default_provider": DEFAULT_IMAGE_GENERATOR,
         "stability": stability_configured(),
-        "gemini_enabled": LEARNING_IMAGE_GEMINI_ENABLED,
-        "gemini": LEARNING_IMAGE_GEMINI_ENABLED and GeminiLearningImageGenerator.is_configured(),
+        "gemini_enabled": _gemini_images_enabled(),
+        "gemini": _gemini_images_enabled() and GeminiLearningImageGenerator.is_configured(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
